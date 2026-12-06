@@ -14,34 +14,43 @@ _user32.UnregisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int]
 
 
 class _Filter(QAbstractNativeEventFilter):
-    def __init__(self, callback):
+    def __init__(self, callback, ident):
         super().__init__()
-        self.callback = callback
+        self.callback, self.ident = callback, ident
 
     def nativeEventFilter(self, event_type, message):
         if bytes(event_type) == b"windows_generic_MSG":
             msg = wintypes.MSG.from_address(int(message))
-            if msg.message == WM_HOTKEY and msg.wParam == HOTKEY_ID:
+            if msg.message == WM_HOTKEY and msg.wParam == self.ident:
                 self.callback()
         return False, 0
 
 
 class Hotkey:
-    def __init__(self, app, callback):
-        self._filter = _Filter(callback)
+    def __init__(self, app, callback, ident=HOTKEY_ID):
+        self.ident = ident
+        self._filter = _Filter(callback, ident)
         app.installNativeEventFilter(self._filter)
         self.registered = False
 
     def register(self, vk, mods=0):
         """Renvoie False si une autre application utilise déjà cette combinaison."""
         self.unregister()
-        self.registered = bool(_user32.RegisterHotKey(None, HOTKEY_ID, mods | MOD_NOREPEAT, vk))
+        self.registered = bool(_user32.RegisterHotKey(None, self.ident, mods | MOD_NOREPEAT, vk))
         return self.registered
 
     def unregister(self):
         if self.registered:
-            _user32.UnregisterHotKey(None, HOTKEY_ID)
+            _user32.UnregisterHotKey(None, self.ident)
             self.registered = False
+
+
+def refusal_reason(vk, mods):
+    """Pourquoi Windows refuse cette combinaison (message pour l'utilisateur)."""
+    if vk == 0x7B and not mods & (MOD_CONTROL | MOD_ALT | MOD_WIN):
+        return ("F12 est réservée par Windows pour le débogueur : elle ne peut pas servir seule ni avec Maj. "
+                "Essaie Ctrl + F12, ou une autre touche (F11, Pause, Impr. écran)")
+    return f"{label_for(vk, mods)} est déjà utilisé par une autre application ou par l'autre raccourci de Cadre"
 
 
 # noms lisibles des touches les plus courantes pour l'affichage du raccourci

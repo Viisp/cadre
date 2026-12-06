@@ -1,5 +1,5 @@
 """Lancement visible de l'exécutable (sans simuler souris ni clavier) : l'app doit rester ouverte, avec sa fenêtre et un journal sans erreur.
-Usage : python tests/launch_check.py [chemin\vers\Cadre.exe]"""
+Usage : python tests/launch_check.py [chemin/vers/Cadre.exe]"""
 import ctypes
 import os
 import subprocess

@@ -1,25 +1,39 @@
-"""Point d'entrée : raccourci global, capture, historique, icône de la zone de notification."""
+"""Point d'entrée : raccourcis globaux, capture, enregistrement vidéo, historique, icône de la zone de notification."""
 import ctypes
 import sys
+import threading
+import traceback
 from pathlib import Path
 
-from PySide6.QtCore import QTimer
-from PySide6.QtGui import QAction, QFont, QGuiApplication, QIcon
+from PySide6.QtCore import QObject, QRect, QTimer, Signal
+from PySide6.QtGui import QAction, QFont, QGuiApplication, QIcon, QImage
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QSystemTrayIcon
 
 from . import system
-import traceback
-
 from .config import ASSETS, ROOT, Config, log
-from .history import save_capture
+from .history import new_path, save_capture
 from .hotkey import Hotkey, label_for
-from .screens import grab_desktop, window_rects
+from . import sounds
+from .hotkey import refusal_reason
+from .recorder import Recorder, detect_encoder, ffmpeg_path, mics
+from .screens import grab_desktop, screen_list, window_rects
 from .ui.overlay import Overlay
+from .ui.live import open_live
+from .ui.record import RecordBar, RecordFrame, exclude_from_capture
 from .ui.theme import QSS
 from .ui.window import MainWindow
 
 SERVER_NAME = "Cadre-single-instance"
+REC_HOTKEY_ID = 0xCAD2
+
+
+class _Encoder(QObject):
+    ready = Signal(object)
+
+
+class _Mics(QObject):
+    ready = Signal(list)
 
 
 def run():
@@ -28,6 +42,7 @@ def run():
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Viisp.Cadre")
     except Exception:
         pass
+
     def excepthook(kind, value, tb):
         log("ERREUR " + "".join(traceback.format_exception(kind, value, tb)).strip())
 
@@ -58,10 +73,15 @@ def run():
     win = MainWindow(cfg)
     tray = QSystemTrayIcon(QIcon(str(ASSETS / "app.ico")), app)
     tray.setToolTip("Cadre")
-    state = {"overlay": None, "restore": False}
+    recorder = Recorder(cfg)
+    state = {"overlay": None, "restore": False, "rec_restore": False}
+    rec_ui = {"frame": None, "bar": None, "live": None, "region": None}
 
     def hotkey_text():
         return label_for(cfg["hotkey_vk"], cfg["hotkey_mods"], cfg["hotkey_label"])
+
+    def rec_hotkey_text():
+        return label_for(cfg["rec_hotkey_vk"], cfg["rec_hotkey_mods"], cfg["rec_hotkey_label"])
 
     def show_window():
         if win.isMinimized():
@@ -71,7 +91,7 @@ def run():
         win.activateWindow()
         win.history.refresh()
 
-    # ---------- capture ----------
+    # ---------- capture d'image ----------
     def start_capture():
         log("capture demandée")
         if state["overlay"] is not None:
@@ -90,11 +110,20 @@ def run():
         log(f"écran de capture affiché {virt.x()},{virt.y()} {virt.width()}x{virt.height()} — focus clavier : {'oui' if focus else 'NON'}")
 
     def on_finished(action, image):
-        log(f"capture terminée : {action}" + (f" {image.width()}x{image.height()}" if image is not None else ""))
+        detail = f" {image.width()}x{image.height()}" if isinstance(image, QImage) else ""
+        log(f"capture terminée : {action}{detail}")
         state["overlay"] = None
-        if image is not None:
+        if action == "record":                           # choix de la zone à filmer terminé
+            rect, scale = image
+            QTimer.singleShot(150, lambda: start_recording(rect, scale, frame=True))
+            return
+        if action == "cancel" and state["rec_restore"]:
+            state["rec_restore"] = False
+            show_window()
+            return
+        if isinstance(image, QImage):
             try:
-                if action == "copy":
+                if action == "copy":                     # Ctrl+C : copie seulement ; l'historique n'est rempli que si le réglage le demande
                     QGuiApplication.clipboard().setImage(image)
                     if cfg["autosave"]:
                         save_capture(image, cfg["folder"], cfg["format"])
@@ -107,7 +136,8 @@ def run():
                     path, _ = QFileDialog.getSaveFileName(None, "Enregistrer la capture", start, "PNG (*.png);;JPEG (*.jpg)")
                     if path:
                         image.save(path)
-                        save_capture(image, cfg["folder"], cfg["format"]) if cfg["autosave"] else None
+                        if cfg["autosave"]:
+                            save_capture(image, cfg["folder"], cfg["format"])
             except OSError as e:
                 tray.showMessage("Échec de l'enregistrement", str(e), QSystemTrayIcon.Warning, 4000)
         if state["restore"]:
@@ -115,11 +145,143 @@ def run():
         elif win.isVisible():
             win.history.refresh()
 
-    # ---------- raccourci global ----------
-    hotkey = Hotkey(app, lambda: QTimer.singleShot(0, start_capture))
+    # ---------- enregistrement vidéo ----------
+    def toggle_recording():
+        if recorder.active:
+            stop_recording()
+        elif state["overlay"] is None:
+            begin_recording()
 
-    def register(vk, mods, quiet=False):
-        ok = hotkey.register(vk, mods)
+    def begin_recording():
+        if not ffmpeg_path():
+            tray.showMessage("Enregistrement indisponible", "ffmpeg est introuvable.", QSystemTrayIcon.Warning, 5000)
+            return
+        state["rec_restore"] = win.isVisible()
+        if state["rec_restore"]:
+            win.hide()                                   # la fenêtre de Cadre ne doit pas être filmée
+        target = cfg["rec_target"]
+        log(f"enregistrement demandé : {target}")
+        if target == "zone":
+            QTimer.singleShot(150, pick_zone)
+        else:
+            QTimer.singleShot(300, lambda: start_fullscreen(target))
+
+    def pick_zone():
+        bg, virt, scale = grab_desktop()
+        ratio = None if cfg["rec_ratio"] == "free" else tuple(int(v) for v in cfg["rec_ratio"].split(":"))
+        ov = Overlay(bg, virt, scale, [] if ratio else window_rects(scale), cfg, mode="record", ratio=ratio)
+        state["overlay"] = ov
+        ov.finished.connect(on_finished)
+        ov.present()
+
+    def start_fullscreen(target):
+        screens = screen_list()
+        if target == "all":
+            rect = QRect()
+            for _, g, _ in screens:
+                rect = rect.united(g)
+            scale = max(s for _, _, s in screens)
+        else:
+            _, rect, scale = screens[min(cfg["rec_screen"], len(screens) - 1)]
+        start_recording(rect, scale, frame=False)
+
+    def start_recording(rect, scale, frame):
+        if cfg["rec_sounds"]:                            # le « ding » joue avant le film : il n'est jamais enregistré
+            sounds.play("start")
+            QTimer.singleShot(480, lambda: begin_film(rect, scale, frame))
+        else:
+            begin_film(rect, scale, frame)
+
+    def begin_film(rect, scale, frame):
+        x, y, w, h = (round(rect.x() * scale), round(rect.y() * scale), round(rect.width() * scale), round(rect.height() * scale))
+        path = new_path(cfg["folder"], ".mp4")
+        try:
+            recorder.start(x, y, w, h, str(path))
+        except (RuntimeError, OSError) as e:
+            tray.showMessage("Enregistrement impossible", str(e), QSystemTrayIcon.Warning, 5000)
+            if state["rec_restore"]:
+                state["rec_restore"] = False
+                show_window()
+            return
+        if frame:
+            rec_ui["frame"] = RecordFrame(rect)
+            rec_ui["frame"].show()
+            exclude_from_capture(rec_ui["frame"])
+        bar = RecordBar(recorder.elapsed)
+        bar.set_info(recorder.audio)
+        if recorder.notice:
+            tray.showMessage("Enregistrement", recorder.notice, QSystemTrayIcon.Warning, 5000)
+            recorder.notice = ""
+        bar.stop_requested.connect(stop_recording)
+        bar.annotate_requested.connect(toggle_annotation)
+        rec_ui["region"] = rect
+        bar.show()
+        exclude_from_capture(bar)                         # la barre reste visible à l'écran mais n'apparaît jamais dans la vidéo
+        bar.place(rect)
+        rec_ui["bar"] = bar
+        rec_act.setText("Arrêter l'enregistrement")
+        tray.setToolTip("Cadre : enregistrement en cours")
+
+    def toggle_annotation():
+        """Ouvre ou ferme l'annotation en direct : un calque filmé et une barre d'outils jamais filmée."""
+        if rec_ui["live"] is not None:
+            close_live()
+        elif recorder.active and rec_ui["region"] is not None:
+            rec_ui["live"] = open_live(rec_ui["region"], cfg)
+            rec_ui["live"][1].closed.connect(toggle_annotation)
+            if rec_ui["bar"]:
+                rec_ui["bar"].set_annotating(True)
+
+    def close_live():
+        if rec_ui["live"] is not None:
+            for w in rec_ui["live"]:
+                w.hide()
+                w.deleteLater()
+            rec_ui["live"] = None
+        if rec_ui["bar"]:
+            rec_ui["bar"].set_annotating(False)
+
+    def stop_recording():
+        if recorder.active:
+            if rec_ui["bar"]:
+                rec_ui["bar"].set_finishing()
+            recorder.stop()
+
+    def close_rec_ui():
+        close_live()
+        for key in ("frame", "bar"):
+            w = rec_ui[key]
+            if w is not None:
+                w.hide()
+                w.deleteLater()
+            rec_ui[key] = None
+        rec_act.setText(f"Enregistrer l'écran  ({rec_hotkey_text()})")
+        tray.setToolTip("Cadre")
+        if state["rec_restore"]:
+            state["rec_restore"] = False
+            show_window()
+        elif win.isVisible():
+            win.history.refresh()
+
+    def on_rec_stopped(path, seconds):
+        close_rec_ui()
+        if cfg["rec_sounds"]:                            # le fichier est terminé : le « ding » de fin ne peut pas y figurer
+            sounds.play("stop")
+        tray.showMessage("Vidéo enregistrée", f"{Path(path).name}  ·  {int(seconds)} s", QSystemTrayIcon.Information, 3500)
+
+    def on_rec_failed(message):
+        close_rec_ui()
+        tray.showMessage("L'enregistrement a échoué", message, QSystemTrayIcon.Warning, 6000)
+
+    recorder.stopped.connect(on_rec_stopped)
+    recorder.failed.connect(on_rec_failed)
+
+    # ---------- raccourcis globaux ----------
+    hotkey = Hotkey(app, lambda: QTimer.singleShot(0, start_capture))
+    rec_hotkey = Hotkey(app, lambda: QTimer.singleShot(0, toggle_recording), REC_HOTKEY_ID)
+
+    def register(hk, vk, mods, quiet=False):
+        ok = hk.register(vk, mods)
         if not ok and not quiet:
             tray.showMessage("Raccourci indisponible", f"{label_for(vk, mods)} est déjà utilisé par une autre application.",
                              QSystemTrayIcon.Warning, 5000)
@@ -128,25 +290,41 @@ def run():
     def on_hotkey_chosen(vk, mods):
         text = label_for(vk, mods)
         old = (cfg["hotkey_vk"], cfg["hotkey_mods"])
-        if register(vk, mods, quiet=True):
+        if register(hotkey, vk, mods, quiet=True):
             cfg.set("hotkey_vk", vk)
             cfg.set("hotkey_mods", mods)
             cfg.set("hotkey_label", text)
             win.settings.hotkey_result(True, text)
-            win.set_hotkey_text(text)
+            refresh_texts()
         else:
-            register(*old, quiet=True)
-            win.settings.hotkey_result(False, text)
+            register(hotkey, *old, quiet=True)
+            win.settings.hotkey_result(False, text, refusal_reason(vk, mods))
+
+    def on_rec_hotkey_chosen(vk, mods):
+        text = label_for(vk, mods)
+        old = (cfg["rec_hotkey_vk"], cfg["rec_hotkey_mods"])
+        if register(rec_hotkey, vk, mods, quiet=True):
+            cfg.set("rec_hotkey_vk", vk)
+            cfg.set("rec_hotkey_mods", mods)
+            cfg.set("rec_hotkey_label", text)
+            win.settings.rec_hotkey_result(True, text)
+            refresh_texts()
+        else:
+            register(rec_hotkey, *old, quiet=True)
+            win.settings.rec_hotkey_result(False, text, refusal_reason(vk, mods))
 
     # ---------- fenêtre et zone de notification ----------
     menu = QMenu()
     cap_act = QAction("Capturer", menu)
+    rec_act = QAction("Enregistrer l'écran", menu)
     open_act = QAction("Ouvrir Cadre", menu)
     quit_act = QAction("Quitter", menu)
 
     def refresh_texts():
-        win.set_hotkey_text(hotkey_text())
+        win.set_hotkey_text(hotkey_text(), rec_hotkey_text())
         cap_act.setText(f"Capturer  ({hotkey_text()})")
+        if not recorder.active:
+            rec_act.setText(f"Enregistrer l'écran  ({rec_hotkey_text()})")
 
     def on_second_launch():
         conn = server.nextPendingConnection()
@@ -157,7 +335,7 @@ def run():
     def on_hidden_to_tray():
         if not cfg["tray_hint_shown"]:
             cfg.set("tray_hint_shown", True)
-            tray.showMessage("Cadre reste actif", f"Appuie sur {hotkey_text()} pour capturer, où que tu sois.",
+            tray.showMessage("Cadre reste actif", f"{hotkey_text()} : capturer.  {rec_hotkey_text()} : enregistrer l'écran.",
                              QSystemTrayIcon.Information, 5000)
 
     def set_boot(on):
@@ -169,19 +347,26 @@ def run():
 
     def quit_app():
         win.quitting = True
+        if recorder.active:                              # laisse ffmpeg terminer proprement le fichier
+            recorder.stop()
+            recorder.wait()
         hotkey.unregister()
+        rec_hotkey.unregister()
         tray.hide()
         app.quit()
 
     server.newConnection.connect(on_second_launch)
     win.hidden_to_tray.connect(on_hidden_to_tray)
     win.history.capture_requested.connect(start_capture)
+    win.record.start_requested.connect(toggle_recording)
     win.settings.hotkey_changed.connect(on_hotkey_chosen)
+    win.settings.rec_hotkey_changed.connect(on_rec_hotkey_chosen)
     win.settings.autostart_changed.connect(set_boot)
     cap_act.triggered.connect(start_capture)
+    rec_act.triggered.connect(toggle_recording)
     open_act.triggered.connect(show_window)
     quit_act.triggered.connect(quit_app)
-    for a in (cap_act, open_act):
+    for a in (cap_act, rec_act, open_act):
         menu.addAction(a)
     menu.addSeparator()
     menu.addAction(quit_act)
@@ -189,11 +374,29 @@ def run():
     tray.activated.connect(lambda r: show_window() if r == QSystemTrayIcon.Trigger else None)
     tray.show()
 
+    # l'encodeur (carte NVIDIA ou processeur) est détecté en arrière-plan : le démarrage reste instantané
+    enc = _Encoder()
+    enc.ready.connect(win.settings.set_encoder)
+    threading.Thread(target=lambda: enc.ready.emit(detect_encoder() if ffmpeg_path() else None), daemon=True).start()
+
+    mic_loader = _Mics()
+    mic_loader.ready.connect(win.record.set_mics)
+
+    def load_mics():
+        threading.Thread(target=lambda: mic_loader.ready.emit(mics(refresh=True) if ffmpeg_path() else []), daemon=True).start()
+
+    win.record.refresh_mics.connect(load_mics)
+    load_mics()
+
     refresh_texts()
-    registered = register(cfg["hotkey_vk"], cfg["hotkey_mods"])
+    registered = register(hotkey, cfg["hotkey_vk"], cfg["hotkey_mods"])
     log(f"raccourci {hotkey_text()} : {'enregistré' if registered else 'REFUSÉ (déjà utilisé ?)'}")
     if not registered:
         win.settings.hotkey_result(False, hotkey_text())
+    rec_registered = register(rec_hotkey, cfg["rec_hotkey_vk"], cfg["rec_hotkey_mods"], quiet=registered is False)
+    log(f"raccourci vidéo {rec_hotkey_text()} : {'enregistré' if rec_registered else 'REFUSÉ (déjà utilisé ?)'}")
+    if not rec_registered:
+        win.settings.rec_hotkey_result(False, rec_hotkey_text())
     if "--hidden" not in sys.argv:
         show_window()
     code = app.exec()

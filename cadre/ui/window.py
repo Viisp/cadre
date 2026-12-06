@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (QButtonGroup, QHBoxLayout, QLabel, QMainWindow, Q
 from .. import system
 from ..config import ASSETS
 from . import icons
-from .pages import HistoryPage, SettingsPage
+from .pages import HistoryPage, RecordPage, SettingsPage
 from .theme import C
 from .widgets import label
 
@@ -55,8 +55,9 @@ class MainWindow(QMainWindow):
 
         self.stack = QStackedWidget()
         self.history = HistoryPage(cfg)
+        self.record = RecordPage(cfg)
         self.settings = SettingsPage(cfg)
-        pages = [("Historique", "clock", self.history), ("Réglages", "sliders", self.settings)]
+        pages = [("Historique", "clock", self.history), ("Enregistrer", "record", self.record), ("Réglages", "sliders", self.settings)]
         self.group = QButtonGroup(self)
         self.group.setExclusive(True)
         for i, (text, ic, pg) in enumerate(pages):
@@ -78,9 +79,10 @@ class MainWindow(QMainWindow):
         lay.addWidget(side)
         lay.addWidget(self.stack, 1)
 
-    def set_hotkey_text(self, text):
-        self.footer.setText(f"Capture : {text}")
+    def set_hotkey_text(self, text, rec_text=""):
+        self.footer.setText(f"Capture : {text}\nVidéo : {rec_text}" if rec_text else f"Capture : {text}")
         self.history.set_hotkey_text(text)
+        self.record.set_hotkey_text(rec_text)
 
     def showEvent(self, e):
         super().showEvent(e)

@@ -16,9 +16,23 @@ DEFAULTS = {
     "hotkey_label": "Insert",
     "folder": str(Path.home() / "Pictures" / "Cadre"),
     "format": "png",            # png | jpg
-    "autosave": True,           # chaque capture copiée est aussi rangée dans l'historique
+    "autosave": False,          # Ctrl+C copie seulement ; mettre True pour ranger aussi chaque copie dans l'historique
+    "config_version": 2,
     "color": "#f2542d",
     "width": 4,
+    "rec_hotkey_vk": 0x2D,      # Maj + Insert : enregistrer l'écran
+    "rec_hotkey_mods": 0x4,
+    "rec_hotkey_label": "Maj + Insert",
+    "rec_target": "zone",       # screen | all | zone
+    "rec_screen": 0,
+    "rec_ratio": "free",        # free | 16:9 | 9:16 | 4:3 | 1:1
+    "rec_mic": "",              # nom du micro (DirectShow), vide = aucun
+    "rec_system": False,        # son de l'ordinateur : désactivé par défaut (la capture loopback peut perturber certaines cartes audio virtuelles)
+    "rec_mic_gain": 1.0,
+    "rec_sys_gain": 1.0,
+    "rec_sounds": True,         # petits sons au début et à la fin de l'enregistrement
+    "fps": 30,                  # images par seconde de l'enregistrement vidéo
+    "cursor": True,             # montrer le curseur dans la vidéo
     "tray_hint_shown": False,
 }
 
@@ -31,6 +45,9 @@ class Config:
         except (OSError, ValueError):
             saved = {}
         self.data = {**DEFAULTS, **saved}
+        if saved.get("config_version", 1) < 2:         # version 1 : Ctrl+C enregistrait aussi l'image ; ce n'est plus voulu
+            self.data["autosave"] = False
+            self.data["config_version"] = 2
 
     def __getitem__(self, key):
         return self.data[key]

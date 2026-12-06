@@ -1,6 +1,6 @@
 ; Installeur Cadre (Inno Setup 6). Compilé par build.ps1 : le dossier build\dist\Cadre doit exister.
 #define AppName "Cadre"
-#define AppVersion "1.0.2"
+#define AppVersion "1.2.0"
 
 [Setup]
 AppId={{3C9A5E21-7B4D-4F68-A1E2-9D0B6C8F5A37}

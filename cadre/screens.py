@@ -91,3 +91,13 @@ def force_foreground(hwnd):
         if attached:
             _user32.AttachThreadInput(me, theirs, False)
     return _user32.GetForegroundWindow() == hwnd.value
+
+
+def screen_list():
+    """[(libellé, rectangle logique, échelle)] pour chaque écran, dans l'ordre de Windows."""
+    primary = QGuiApplication.primaryScreen()
+    out = []
+    for i, s in enumerate(QGuiApplication.screens()):
+        g = s.geometry()
+        out.append((f"Écran {i + 1}{' (principal)' if s == primary else ''}  ·  {g.width()} × {g.height()}", g, s.devicePixelRatio()))
+    return out

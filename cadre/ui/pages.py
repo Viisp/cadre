@@ -2,16 +2,16 @@
 import os
 import time
 
-from PySide6.QtCore import QFile, QThreadPool, Qt, Signal
+from PySide6.QtCore import QFile, QMimeData, QThreadPool, QUrl, Qt, Signal
 from PySide6.QtGui import QGuiApplication, QImage, QPixmap
 from PySide6.QtWidgets import (QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea,
                                QVBoxLayout, QWidget)
 
 from .. import system
-from ..history import ThumbJob, list_entries, new_signals
+from ..history import ThumbJob, is_video, list_entries, new_signals
 from . import icons
 from .theme import C
-from .widgets import Card, Elided, Row, Segmented, Toggle, button, label
+from .widgets import Card, Elided, Row, Segmented, Select, Toggle, button, label
 
 CARD_W, THUMB_W, THUMB_H, GAP = 232, 208, 128, 14
 PAGE = 48          # captures construites par paquet
@@ -91,7 +91,8 @@ class Shot(QFrame):
         lay.addWidget(Elided(f"{when}  ·  {fmt_size(entry.size)}", "faint"))
         row = QHBoxLayout()
         row.setSpacing(4)
-        for tip, icon, fn in (("Copier l'image", "copy", self._copy), ("Afficher dans le dossier", "folder", lambda: system.reveal(entry.path)),
+        for tip, icon, fn in (("Copier le fichier vidéo" if is_video(entry.path) else "Copier l'image", "copy", self._copy),
+                              ("Afficher dans le dossier", "folder", lambda: system.reveal(entry.path)),
                               ("Mettre à la corbeille", "trash", lambda: on_delete(entry))):
             b = button("", "ghost", compact=True, icon=icon)
             b.setToolTip(tip)
@@ -101,6 +102,11 @@ class Shot(QFrame):
         lay.addLayout(row)
 
     def _copy(self):
+        if is_video(self.entry.path):                  # une vidéo se copie comme un fichier : on la colle dans une conversation, un dossier…
+            mime = QMimeData()
+            mime.setUrls([QUrl.fromLocalFile(self.entry.path)])
+            QGuiApplication.clipboard().setMimeData(mime)
+            return
         img = QImage(self.entry.path)
         if not img.isNull():
             QGuiApplication.clipboard().setImage(img)
@@ -256,8 +262,111 @@ class HotkeyButton(QPushButton):
         self.chosen.emit(vk, mods)
 
 
+class RecordPage(QWidget):
+    """Page « Enregistrer l'écran » : que filmer (un écran, tous, une zone) et au quel format."""
+
+    start_requested = Signal()
+    refresh_mics = Signal()
+    TARGETS = [("screen", "Un écran"), ("all", "Tous les écrans"), ("zone", "Une zone")]
+    RATIOS = [("free", "Libre"), ("16:9", "16:9"), ("9:16", "9:16"), ("4:3", "4:3"), ("1:1", "1:1")]
+
+    def __init__(self, cfg):
+        super().__init__()
+        self.cfg = cfg
+        self.go = button("Démarrer", "primary", icon="record")
+        self.go.clicked.connect(self.start_requested.emit)
+        w, self.lay, _ = page("Enregistrer l'écran",
+                              "Filme un écran, tous tes écrans ou une zone : démonstration, tutoriel, réunion. "
+                              "Pensé pour la bureautique : les jeux en plein écran ne sont pas pris en charge.", self.go)
+        QVBoxLayout(self).addWidget(w)
+        self.layout().setContentsMargins(0, 0, 0, 0)
+
+        self.lay.addWidget(label("Que filmer ?", "h2"))
+        c1 = Card()
+        self.target = Segmented(self.TARGETS, cfg["rec_target"])
+        self.target.changed.connect(self._set_target)
+        c1.add_row(Row("Source", "Ce qui sera filmé", self.target, icon="scan"))
+        self.lay.addWidget(c1)
+
+        self.screen_card = Card()
+        self.screen_sel = Select([], None, 300)
+        self.screen_sel.currentIndexChanged.connect(lambda _: self.cfg.set("rec_screen", max(0, self.screen_sel.currentIndex())))
+        self.screen_card.add_row(Row("Écran", "Celui qui sera filmé en entier", self.screen_sel, icon="video"))
+        self.lay.addWidget(self.screen_card)
+
+        self.zone_card = Card()
+        self.ratio = Segmented(self.RATIOS, cfg["rec_ratio"])
+        self.ratio.changed.connect(lambda v: self.cfg.set("rec_ratio", v))
+        self.zone_card.add_row(Row("Format de la zone", "Libre, ou un format verrouillé", self.ratio, icon="rect"))
+        self.lay.addWidget(self.zone_card)
+
+        self.lay.addWidget(label("Son", "h2"))
+        c_audio = Card()
+        self.mic_sel = Select([("Aucun micro", "")], cfg["rec_mic"], 330)
+        self.mic_sel.currentIndexChanged.connect(lambda _: self.cfg.set("rec_mic", self.mic_sel.currentData() or ""))
+        c_audio.add_row(Row("Micro", "Ta voix pendant l'enregistrement", self.mic_sel, icon="audio"))
+        self.mic_gain = Select([("50 %", 0.5), ("100 %", 1.0), ("150 %", 1.5), ("200 %", 2.0)], cfg["rec_mic_gain"], 110)
+        self.mic_gain.currentIndexChanged.connect(lambda _: self.cfg.set("rec_mic_gain", self.mic_gain.currentData()))
+        c_audio.add_row(Row("Volume du micro", "Monte-le si ta voix est trop faible", self.mic_gain))
+        system_sound = Toggle(cfg["rec_system"])
+        system_sound.toggled.connect(lambda v: self.cfg.set("rec_system", v))
+        c_audio.add_row(Row("Son de l'ordinateur", "Expérimental : ce que tu entends. Peut parasiter certaines cartes audio virtuelles", system_sound, icon="audio"))
+        self.sys_gain = Select([("50 %", 0.5), ("75 %", 0.75), ("100 %", 1.0)], cfg["rec_sys_gain"], 110)
+        self.sys_gain.currentIndexChanged.connect(lambda _: self.cfg.set("rec_sys_gain", self.sys_gain.currentData()))
+        c_audio.add_row(Row("Volume du son de l'ordinateur", "Baisse-le pour que ta voix reste bien audible", self.sys_gain))
+        self.lay.addWidget(c_audio)
+        self.lay.addSpacing(4)
+        c3 = Card()
+        self.keycap = KeyCap(cfg["rec_hotkey_label"])
+        c3.add_row(Row("Raccourci", "Démarre, puis arrête. La barre n'est jamais filmée", self.keycap, icon="keyboard"))
+        self.lay.addWidget(c3)
+        self.lay.addWidget(label("Les vidéos sont enregistrées en MP4 dans ton historique, avec leur durée.", "faint"))
+        self.lay.addStretch()
+        self._sync()
+
+    def set_hotkey_text(self, text):
+        self.keycap.setText(text)
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        self.reload_screens()
+        self.refresh_mics.emit()
+
+    def set_mics(self, names):
+        """Liste des micros (lue en arrière-plan) ; le micro choisi reste sélectionnable même s'il est débranché."""
+        saved = self.cfg["rec_mic"]
+        self.mic_sel.blockSignals(True)
+        self.mic_sel.clear()
+        self.mic_sel.addItem("Aucun micro", "")
+        for n in names:
+            self.mic_sel.addItem(n, n)
+        if saved and saved not in names:
+            self.mic_sel.addItem(f"{saved} (absent)", saved)
+        self.mic_sel.set_data(saved)
+        self.mic_sel.blockSignals(False)
+
+    def reload_screens(self):
+        """Les écrans peuvent changer (branchement) : la liste est relue à chaque affichage."""
+        from ..screens import screen_list
+        self.screen_sel.blockSignals(True)
+        self.screen_sel.clear()
+        for i, (text, _, _) in enumerate(screen_list()):
+            self.screen_sel.addItem(text, i)
+        self.screen_sel.setCurrentIndex(min(self.cfg["rec_screen"], max(0, self.screen_sel.count() - 1)))
+        self.screen_sel.blockSignals(False)
+
+    def _set_target(self, key):
+        self.cfg.set("rec_target", key)
+        self._sync()
+
+    def _sync(self):
+        self.screen_card.setVisible(self.cfg["rec_target"] == "screen")
+        self.zone_card.setVisible(self.cfg["rec_target"] == "zone")
+
+
 class SettingsPage(QWidget):
     hotkey_changed = Signal(int, int)       # le gestionnaire renvoie le résultat via hotkey_result()
+    rec_hotkey_changed = Signal(int, int)
     autostart_changed = Signal(bool)
     folder_changed = Signal()
 
@@ -281,9 +390,20 @@ class SettingsPage(QWidget):
         h.addWidget(self.hk_btn)
         self.hk_row = Row("Raccourci de capture", "Fonctionne depuis n'importe quelle application", holder, icon="keyboard")
         card.add_row(self.hk_row)
+        holder2 = QWidget()
+        h2 = QHBoxLayout(holder2)
+        h2.setContentsMargins(0, 0, 0, 0)
+        h2.setSpacing(10)
+        self.rec_keycap = KeyCap(cfg["rec_hotkey_label"])
+        self.rec_hk_btn = HotkeyButton()
+        self.rec_hk_btn.chosen.connect(self.rec_hotkey_changed.emit)
+        h2.addWidget(self.rec_keycap)
+        h2.addWidget(self.rec_hk_btn)
+        self.rec_hk_row = Row("Raccourci d'enregistrement vidéo", "Démarre puis arrête l'enregistrement de l'écran", holder2, icon="record")
+        card.add_row(self.rec_hk_row)
         auto = Toggle(cfg["autosave"])
         auto.toggled.connect(lambda v: cfg.set("autosave", v))
-        card.add_row(Row("Garder chaque capture copiée", "Ctrl+C range aussi l'image dans l'historique", auto))
+        card.add_row(Row("Ranger aussi les copies dans l'historique", "Désactivé : Ctrl+C copie seulement, rien n'est enregistré. Ctrl+S enregistre", auto))
         self.lay.addWidget(card)
         self.lay.addSpacing(8)
 
@@ -308,6 +428,22 @@ class SettingsPage(QWidget):
         self.lay.addWidget(card2)
         self.lay.addSpacing(8)
 
+        self.lay.addWidget(label("Vidéo", "h2"))
+        card4 = Card()
+        fps = Segmented([("30", "30"), ("60", "60")], str(cfg["fps"]))
+        fps.changed.connect(lambda v: cfg.set("fps", int(v)))
+        card4.add_row(Row("Images par seconde", "60 : mouvements plus fluides. 30 : fichiers plus légers, suffisant pour du travail", fps, icon="record"))
+        cursor = Toggle(cfg["cursor"])
+        cursor.toggled.connect(lambda v: cfg.set("cursor", v))
+        card4.add_row(Row("Montrer le curseur", "Dans les enregistrements d'écran", cursor))
+        sounds = Toggle(cfg["rec_sounds"])
+        sounds.toggled.connect(lambda v: cfg.set("rec_sounds", v))
+        card4.add_row(Row("Petits sons de début et de fin", "Un « ding » doux avant le démarrage et après l'arrêt, jamais dans la vidéo", sounds))
+        self.enc_row = Row("Encodage", "Vérification en cours…")
+        card4.add_row(self.enc_row)
+        self.lay.addWidget(card4)
+        self.lay.addSpacing(8)
+
         self.lay.addWidget(label("Windows", "h2"))
         card3 = Card()
         self.boot = Toggle(system.autostart_enabled())
@@ -316,12 +452,25 @@ class SettingsPage(QWidget):
         self.lay.addWidget(card3)
         self.lay.addStretch()
 
-    def hotkey_result(self, ok, text):
+    def set_encoder(self, name):
+        texts = {"h264_nvenc": "Carte graphique NVIDIA : encodage rapide, sans charge sur le processeur",
+                 "libx264": "Processeur (x264) : fonctionne partout",
+                 None: "ffmpeg est introuvable : l'enregistrement vidéo est indisponible"}
+        self.enc_row.desc.setText(texts.get(name, name))
+
+    def rec_hotkey_result(self, ok, text, why=""):
+        if ok:
+            self.rec_keycap.setText(text)
+            self.rec_hk_row.desc.setText("Démarre puis arrête l'enregistrement de l'écran")
+        else:
+            self.rec_hk_row.desc.setText(f"{why or text + ' est déjà utilisé'}. L'ancien raccourci est conservé.")
+
+    def hotkey_result(self, ok, text, why=""):
         if ok:
             self.keycap.setText(text)
             self.hk_row.desc.setText("Fonctionne depuis n'importe quelle application")
         else:
-            self.hk_row.desc.setText(f"{text} est déjà utilisé par une autre application. L'ancien raccourci est conservé.")
+            self.hk_row.desc.setText(f"{why or text + ' est déjà utilisé par une autre application'}. L'ancien raccourci est conservé.")
 
     def _pick(self):
         start = self.cfg["folder"]

@@ -1,19 +1,28 @@
 # Fabrique l'exécutable (PyInstaller) puis l'installeur (Inno Setup) : installer\Output\Cadre-Setup-*.exe
+# ffmpeg.exe (enregistrement vidéo) est copié depuis ce PC, rien n'est téléchargé, et livré avec l'app.
+param([string]$Ffmpeg = "")
+
 $ErrorActionPreference = "Stop"
 $root = $PSScriptRoot
 Set-Location $root
 $py = "$root\.venv\Scripts\python.exe"
 
+if (-not $Ffmpeg) {
+    $Ffmpeg = (Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet\Packages" -Recurse -Filter ffmpeg.exe -ErrorAction SilentlyContinue |
+        Select-Object -First 1).FullName
+}
+if (-not $Ffmpeg -or -not (Test-Path $Ffmpeg)) { throw "ffmpeg.exe introuvable : passe son chemin avec -Ffmpeg" }
 $iscc = @("$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe", "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
           "$env:ProgramFiles\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $iscc) { throw "Inno Setup 6 introuvable" }
 
 & $py -m pip install -q pyinstaller
 & $py assets\build_icon.py
+& $py assets\build_sounds.py
 
 if (Test-Path build) { Remove-Item build -Recurse -Force }
 & $py -m PyInstaller --noconfirm --clean --windowed --name Cadre --icon "$root\assets\app.ico" `
-    --add-data "$root\assets\app.ico;assets" --add-data "$root\assets\logo.png;assets" `
+    --add-data "$root\assets\app.ico;assets" --add-data "$root\assets\logo.png;assets" --add-data "${Ffmpeg};bin" --add-data "$root\assets\sounds;assets/sounds" --collect-all soundcard `
     --distpath "$root\build\dist" --workpath "$root\build\work" --specpath "$root\build" main.py
 if ($LASTEXITCODE) { throw "PyInstaller a échoué" }
 

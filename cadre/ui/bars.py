@@ -153,7 +153,7 @@ class ActionBar(QFrame):
         lay.addSpacing(4)
         lay.addWidget(sep(True))
         lay.addSpacing(6)
-        for text, kind, icon, act, tip in (("Copier", "primary", "copy", "copy", "Copier dans le presse-papiers (Ctrl+C)"),
+        for text, kind, icon, act, tip in (("Copier", "primary", "copy", "copy", "Copier l'image dans le presse-papiers, sans l'enregistrer (Ctrl+C)"),
                                            ("Enregistrer", "secondary", "save", "save", "Enregistrer (Ctrl+S), Ctrl+Maj+S : choisir l'emplacement")):
             b = button(text, kind, compact=True, icon=icon)
             b.setToolTip(tip)
@@ -164,4 +164,28 @@ class ActionBar(QFrame):
         x.setToolTip("Fermer (Échap)")
         x.setFocusPolicy(Qt.NoFocus)
         x.clicked.connect(lambda: self.action.emit("cancel"))
+        lay.addWidget(x)
+
+
+class ConfirmBar(QFrame):
+    """Choix de la zone à filmer : démarrer ou annuler."""
+
+    start = Signal()
+    cancel = Signal()
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setObjectName("bar")
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(10, 5, 5, 5)
+        lay.setSpacing(6)
+        go = button("Démarrer l'enregistrement", "primary", compact=True, icon="record")
+        go.setToolTip("Entrée")
+        go.setFocusPolicy(Qt.NoFocus)
+        go.clicked.connect(self.start.emit)
+        x = button("Annuler", "ghost", compact=True)
+        x.setToolTip("Échap")
+        x.setFocusPolicy(Qt.NoFocus)
+        x.clicked.connect(self.cancel.emit)
+        lay.addWidget(go)
         lay.addWidget(x)

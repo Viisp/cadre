@@ -8,8 +8,10 @@ Capture d'écran pour Windows : une touche (par défaut **Insert**), tu choisis 
 - **Zone ou fenêtre** : glisse pour choisir une zone, ou clique sur une fenêtre pour la prendre entière. Tous les écrans sont couverts.
 - **Loupe de précision** pendant le choix : pixels agrandis, coordonnées et couleur sous le curseur.
 - **Annotations en place** : crayon, surligneur, flèche, rectangle, cercle, texte, numéros, flou, et une loupe neutre que tu déplaces, redimensionnes en tirant son bord, et dont tu règles le zoom à la molette. Annuler / rétablir, couleurs, trois épaisseurs.
-- **Ctrl+C** copie l'image, **Ctrl+S** l'enregistre, **Ctrl+Maj+S** choisit l'emplacement, **Échap** ferme, double-clic ou **Entrée** copie.
-- **Historique** : galerie de toutes tes captures, par jour, avec copie, ouverture dans le dossier et corbeille.
+- **Ctrl+C** copie l'image **sans l'enregistrer**, **Ctrl+S** l'enregistre, **Ctrl+Maj+S** choisit l'emplacement, **Échap** ferme, double-clic ou **Entrée** copie.
+- **Enregistrement vidéo de l'écran** (bouton et raccourci à part, Maj + Insert) : un écran, tous les écrans, ou une zone libre ou en 16:9, 9:16, 4:3, 1:1. MP4 encodé par la carte NVIDIA quand elle est là. Pensé pour la bureautique (démonstrations, tutoriels, réunions) : les jeux en plein écran ne sont pas pris en charge. La barre « Arrêter » n'apparaît jamais dans la vidéo. **Micro au choix** et volume réglable ; le son de l'ordinateur est expérimental et désactivé par défaut. Un petit « ding » signale le début et la fin (jamais enregistré).
+- **Annotation pendant le film** (bouton « Annoter ») : crayon, surligneur, flèche, rectangle, cercle, texte, numéros, traits qui s'effacent seuls, zoom plein cadre. Les dessins sont dans la vidéo, la barre d'outils jamais.
+- **Historique** : galerie de toutes tes captures et vidéos, par jour, avec copie, ouverture dans le dossier et corbeille.
 - Icône près de l'horloge, instance unique, lancement avec Windows.
 
 ## Installation
@@ -18,11 +20,11 @@ Python 3.11 ou plus récent, Windows 10/11.
 
 ```powershell
 python -m venv .venv
-.\.venv\Scripts\python -m pip install PySide6-Essentials pillow numpy
+.\.venv\Scripts\python -m pip install PySide6-Essentials pillow numpy soundcard
 .\.venv\Scripts\pythonw main.py
 ```
 
-Installeur : `build.ps1` (PyInstaller + Inno Setup 6) produit `installer\Output\Cadre-Setup-*.exe`.
+Installeur : `build.ps1` (PyInstaller + Inno Setup 6, ffmpeg copié depuis le PC) produit `installer\Output\Cadre-Setup-*.exe`.
 
 ## Données
 

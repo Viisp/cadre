@@ -5,7 +5,7 @@ from PySide6.QtWidgets import QLineEdit, QWidget
 
 from ..annot import Item, paint_item, text_font
 from ..screens import force_foreground
-from .bars import ActionBar, ToolsBar
+from .bars import ActionBar, ConfirmBar, ToolsBar
 from .theme import C
 
 HANDLE_HIT = 7
@@ -29,13 +29,15 @@ class TextEdit(QLineEdit):
 class Overlay(QWidget):
     finished = Signal(str, object)     # action (copy | save | saveas | cancel), QImage ou None
 
-    def __init__(self, bg, virt, scale, windows, cfg):
+    def __init__(self, bg, virt, scale, windows, cfg, mode="capture", ratio=None):
         super().__init__(None, Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
         self.setAttribute(Qt.WA_QuitOnClose, False)
         self.setMouseTracking(True)
         self.setCursor(Qt.CrossCursor)
         self.setFocusPolicy(Qt.StrongFocus)
         self.cfg = cfg
+        self.record_mode = mode == "record"       # choix de la zone à filmer : ni annotations ni copie
+        self.ratio = ratio                        # (largeur, hauteur) imposé, ou None
         self.bg, self.virt, self.scale = bg, virt, scale
         self.windows = [r.translated(-virt.topLeft()) for r in windows]
         self.dim = QPixmap(bg)
@@ -61,6 +63,10 @@ class Overlay(QWidget):
         self.action_bar = ActionBar(self, self.color, self.pen_w)
         self.tools_bar.hide()
         self.action_bar.hide()
+        self.confirm_bar = ConfirmBar(self)
+        self.confirm_bar.hide()
+        self.confirm_bar.start.connect(lambda: self.finish("record"))
+        self.confirm_bar.cancel.connect(lambda: self.finish("cancel"))
         self.tools_bar.tool_changed.connect(self.set_tool)
         self.action_bar.color_changed.connect(self._set_color)
         self.action_bar.width_changed.connect(self._set_width)
@@ -105,8 +111,10 @@ class Overlay(QWidget):
     def _handle_points(self):
         r = self.sel
         cx, cy = r.center().x(), r.center().y()
-        return {"tl": r.topLeft(), "t": QPoint(cx, r.top()), "tr": r.topRight(), "r": QPoint(r.right(), cy),
-                "br": r.bottomRight(), "b": QPoint(cx, r.bottom()), "bl": r.bottomLeft(), "l": QPoint(r.left(), cy)}
+        corners = {"tl": r.topLeft(), "tr": r.topRight(), "br": r.bottomRight(), "bl": r.bottomLeft()}
+        if self.ratio:                                           # ratio imposé : seuls les coins redimensionnent
+            return corners
+        return {**corners, "t": QPoint(cx, r.top()), "r": QPoint(r.right(), cy), "b": QPoint(cx, r.bottom()), "l": QPoint(r.left(), cy)}
 
     def _paint_handles(self, p):
         p.setRenderHint(QPainter.Antialiasing, False)
@@ -148,7 +156,11 @@ class Overlay(QWidget):
     def _paint_hint(self, p):
         screen = QGuiApplication.screenAt(self.mapToGlobal(self.cur_pos)) or QGuiApplication.primaryScreen()
         g = screen.geometry().translated(-self.virt.topLeft())
-        text = "Glisse pour choisir une zone, ou clique sur une fenêtre   ·   Échap pour annuler"
+        if self.record_mode:
+            fmt = f"  ({self.ratio[0]}:{self.ratio[1]})" if self.ratio else ""
+            text = f"Glisse pour choisir la zone à filmer{fmt}   ·   Échap pour annuler"
+        else:
+            text = "Glisse pour choisir une zone, ou clique sur une fenêtre   ·   Échap pour annuler"
         w = QFontMetrics(p.font()).horizontalAdvance(text) + 40
         self._pill(p, text, g.center().x() - w // 2, g.top() + 28)
 
@@ -197,6 +209,19 @@ class Overlay(QWidget):
         if not self.sel:
             self.tools_bar.hide()
             self.action_bar.hide()
+            self.confirm_bar.hide()
+            return
+        if self.record_mode:
+            cb, s = self.confirm_bar, self.sel
+            cb.adjustSize()
+            y = s.bottom() + 10
+            if y + cb.height() > self.height() - 4:
+                y = s.top() - cb.height() - 10
+            if y < 4:
+                y = max(4, s.bottom() - cb.height() - 8)
+            cb.move(min(max(4, s.center().x() - cb.width() // 2), max(4, self.width() - cb.width() - 4)), y)
+            cb.show()
+            cb.raise_()
             return
         s, tb, ab = self.sel, self.tools_bar, self.action_bar
         tb.adjustSize()
@@ -285,7 +310,7 @@ class Overlay(QWidget):
             if (pos - self.origin).manhattanLength() > 3:
                 self.moved = True
             if self.moved:
-                self.sel = QRect(self.origin, pos).normalized()
+                self.sel = self._ratio_rect(self.origin, pos) if self.ratio else QRect(self.origin, pos).normalized()
         elif self.mode == "move":
             tl = pos - self.grab_off
             tl = QPoint(min(max(tl.x(), 0), self.width() - self.sel.width()), min(max(tl.y(), 0), self.height() - self.sel.height()))
@@ -331,7 +356,7 @@ class Overlay(QWidget):
 
     def mouseDoubleClickEvent(self, e):
         if self.sel and self.tool == "select" and self.sel.contains(e.position().toPoint()):
-            self.finish("copy")
+            self.finish("record" if self.record_mode else "copy")
 
     def _lens_hit(self, pos, any_tool=False):
         """Loupe sous le curseur : (élément, "move" au centre ou "size" sur le bord), sinon (None, None)."""
@@ -387,7 +412,27 @@ class Overlay(QWidget):
         else:
             self.setCursor(Qt.CrossCursor)
 
+    def _ratio_rect(self, anchor, pos):
+        """Rectangle au ratio imposé, ancré en `anchor`, étiré vers `pos` sans sortir de l'écran."""
+        rw, rh = self.ratio
+        dx, dy = pos.x() - anchor.x(), pos.y() - anchor.y()
+        sx, sy = (1 if dx >= 0 else -1), (1 if dy >= 0 else -1)
+        w = min(abs(dx), abs(dy) * rw / rh)
+        room_x = (self.width() - 1 - anchor.x()) if sx > 0 else anchor.x()
+        room_y = (self.height() - 1 - anchor.y()) if sy > 0 else anchor.y()
+        w = min(w, room_x, room_y * rw / rh)
+        h = w * rh / rw
+        return QRect(anchor, QPoint(round(anchor.x() + sx * w), round(anchor.y() + sy * h))).normalized()
+
     def _resize(self, pos):
+        if self.ratio:
+            s = self.sel
+            anchor = {"tl": s.bottomRight(), "tr": s.bottomLeft(), "bl": s.topRight(), "br": s.topLeft()}[self.handle]
+            r = self._ratio_rect(anchor, pos)
+            if r.width() >= 6 and r.height() >= 6:
+                self.sel = r
+                self._layout_bars()
+            return
         r = QRect(self.sel)
         h = self.handle
         if "l" in h:
@@ -509,6 +554,12 @@ class Overlay(QWidget):
     def keyPressEvent(self, e):
         key, mods = e.key(), e.modifiers()
         ctrl, shift = bool(mods & Qt.ControlModifier), bool(mods & Qt.ShiftModifier)
+        if self.record_mode:                          # choix de la zone à filmer : seulement Entrée (démarrer) et Échap (annuler)
+            if key == Qt.Key_Escape:
+                self.finish("cancel")
+            elif key in (Qt.Key_Return, Qt.Key_Enter) and self.sel:
+                self.finish("record")
+            return
         if key == Qt.Key_Escape:
             self.finish("cancel")
         elif key in (Qt.Key_Return, Qt.Key_Enter) and self.sel:
@@ -545,7 +596,12 @@ class Overlay(QWidget):
             return
         self._commit_text()
         img = None
-        if action != "cancel":
+        if action == "record":
+            if not self.sel:
+                return
+            # la vidéo ne contient pas les annotations : on renvoie la zone (coordonnées du bureau) et l'échelle
+            img = (self.sel.translated(self.virt.topLeft()), self.scale)
+        elif action != "cancel":
             img = self.result_image()
             if img is None:
                 return
