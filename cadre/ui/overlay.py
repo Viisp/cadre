@@ -55,6 +55,7 @@ class Overlay(QWidget):
         self.handle = None
         self.moved = False
         self.closed = False
+        self.lens, self.lens_off, self.hover_lens = None, QPointF(), None     # loupe en cours de déplacement / survolée
 
         self.tools_bar = ToolsBar(self)
         self.action_bar = ActionBar(self, self.color, self.pen_w)
@@ -95,6 +96,7 @@ class Overlay(QWidget):
         if self.sel:
             self._paint_handles(p)
             self._paint_size(p)
+            self._paint_lens_hint(p)
         elif self.mode is None and not self.hover_win:
             self._paint_hint(p)
         if self.mode in (None, "new", "resize") and (not self.sel or self.mode in ("new", "resize")) and self.cur_pos.x() >= 0:
@@ -130,6 +132,18 @@ class Overlay(QWidget):
         r = self.sel
         y = r.top() - 28 if r.top() > 32 else r.top() + 6
         self._pill(p, f"{r.width()} × {r.height()}", max(4, r.left()), y)
+
+    def _paint_lens_hint(self, p):
+        """Sous une loupe survolée : son grossissement et le rappel de la molette (jamais dans l'image finale)."""
+        it = self.lens or self.hover_lens
+        if it is None or self.mode not in (None, "lens_move", "lens_size") or it not in self.items:
+            return
+        c, r = it.lens()
+        text = f"×{it.zoom:g}   ·   molette : zoom   ·   bord : taille"
+        f = p.font()
+        f.setPixelSize(12)
+        w = QFontMetrics(f).horizontalAdvance(text) + 16
+        self._pill(p, text, int(min(max(c.x() - w / 2, 4), self.width() - w - 4)), int(min(c.y() + r + 10, self.height() - 28)))
 
     def _paint_hint(self, p):
         screen = QGuiApplication.screenAt(self.mapToGlobal(self.cur_pos)) or QGuiApplication.primaryScreen()
@@ -248,6 +262,12 @@ class Overlay(QWidget):
             self.mode, self.handle = "resize", h
             return
         if self.sel and self.sel.contains(pos):
+            it, part = self._lens_hit(pos) if self.tool in ("select", "lens") else (None, None)
+            if it is not None:                           # une loupe existante : on la déplace ou on la redimensionne
+                c, _ = it.lens()
+                self.mode, self.lens, self.lens_off = f"lens_{part}", it, QPointF(pos) - c
+                self.setCursor(Qt.SizeAllCursor if part == "move" else CURSORS["br"])
+                return
             if self.tool == "select":
                 self.mode, self.grab_off = "move", pos - self.sel.topLeft()
                 self.setCursor(Qt.SizeAllCursor)
@@ -279,9 +299,12 @@ class Overlay(QWidget):
             self._resize(pos)
         elif self.mode == "draw":
             self._extend_item(pos)
+        elif self.mode in ("lens_move", "lens_size"):
+            self._drag_lens(pos)
         else:
             if not self.sel:
                 self.hover_win = self._window_at(pos)
+            self.hover_lens = self._lens_hit(pos, any_tool=True)[0] if self.sel else None
             self._update_cursor(pos)
         self.update()
 
@@ -299,6 +322,8 @@ class Overlay(QWidget):
                 self._layout_bars()
         elif mode in ("move", "resize"):
             self._layout_bars()
+        elif mode in ("lens_move", "lens_size"):
+            self.lens = None
         elif mode == "draw":
             self._finish_item()
         self._update_cursor(pos)
@@ -308,9 +333,54 @@ class Overlay(QWidget):
         if self.sel and self.tool == "select" and self.sel.contains(e.position().toPoint()):
             self.finish("copy")
 
+    def _lens_hit(self, pos, any_tool=False):
+        """Loupe sous le curseur : (élément, "move" au centre ou "size" sur le bord), sinon (None, None)."""
+        if not any_tool and self.tool not in ("select", "lens"):
+            return None, None
+        p = QPointF(pos)
+        for it in reversed(self.items):
+            if it.kind != "lens":
+                continue
+            c, r = it.lens()
+            d = ((p.x() - c.x()) ** 2 + (p.y() - c.y()) ** 2) ** 0.5
+            if abs(d - r) <= 8:
+                return it, "size"
+            if d < r:
+                return it, "move"
+        return None, None
+
+    def _drag_lens(self, pos):
+        it = self.lens
+        c, r = it.lens()
+        if self.mode == "lens_move":
+            new_c = QPointF(pos) - self.lens_off
+            new_c = QPointF(min(max(new_c.x(), self.sel.left()), self.sel.right()),
+                            min(max(new_c.y(), self.sel.top()), self.sel.bottom()))
+            d = new_c - c
+            it.pts = [pt + d for pt in it.pts]
+        else:
+            v = QPointF(pos) - c
+            n = (v.x() ** 2 + v.y() ** 2) ** 0.5
+            if n > 1:
+                radius = min(max(n, 14), 400)
+                it.pts = [c, c + QPointF(v.x() / n * radius, v.y() / n * radius)]
+
+    def wheelEvent(self, e):
+        """Molette sur une loupe : change son grossissement."""
+        it, _ = self._lens_hit(e.position().toPoint(), any_tool=True) if self.sel else (None, None)
+        if it is None:
+            return super().wheelEvent(e)
+        it.zoom = min(max(it.zoom + (0.25 if e.angleDelta().y() > 0 else -0.25), 1.25), 5.0)
+        self.hover_lens = it
+        self.update()
+        e.accept()
+
     def _update_cursor(self, pos):
         h = self._handle_at(pos)
-        if h:
+        it, part = self._lens_hit(pos) if self.sel else (None, None)
+        if it is not None:
+            self.setCursor(Qt.SizeAllCursor if part == "move" else CURSORS["br"])
+        elif h:
             self.setCursor(CURSORS[h])
         elif self.sel and self.sel.contains(pos) and self.tool == "select":
             self.setCursor(Qt.SizeAllCursor)

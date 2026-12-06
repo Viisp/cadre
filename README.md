@@ -7,7 +7,7 @@ Capture d'écran pour Windows : une touche (par défaut **Insert**), tu choisis 
 - **Raccourci global** (Insert, modifiable) : fonctionne depuis n'importe quelle application, même en plein jeu.
 - **Zone ou fenêtre** : glisse pour choisir une zone, ou clique sur une fenêtre pour la prendre entière. Tous les écrans sont couverts.
 - **Loupe de précision** pendant le choix : pixels agrandis, coordonnées et couleur sous le curseur.
-- **Annotations en place** : crayon, surligneur, flèche, rectangle, cercle, texte, numéros, flou, loupe qui agrandit. Annuler / rétablir, couleurs, trois épaisseurs.
+- **Annotations en place** : crayon, surligneur, flèche, rectangle, cercle, texte, numéros, flou, et une loupe neutre que tu déplaces, redimensionnes en tirant son bord, et dont tu règles le zoom à la molette. Annuler / rétablir, couleurs, trois épaisseurs.
 - **Ctrl+C** copie l'image, **Ctrl+S** l'enregistre, **Ctrl+Maj+S** choisit l'emplacement, **Échap** ferme, double-clic ou **Entrée** copie.
 - **Historique** : galerie de toutes tes captures, par jour, avec copie, ouverture dans le dossier et corbeille.
 - Icône près de l'horloge, instance unique, lancement avec Windows.

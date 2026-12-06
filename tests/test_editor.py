@@ -161,6 +161,47 @@ QTest.keyClick(o, Qt.Key_C, Qt.ControlModifier)
 check("Ctrl+C sans zone : ne fait rien", not o.closed)
 o.finish("cancel")
 
+# 9) loupe : aspect neutre, vrai grossissement, déplacement, redimensionnement, molette
+from PySide6.QtCore import QPointF
+from PySide6.QtGui import QWheelEvent
+
+o = make()
+drag(o, (200, 150), (700, 500))
+sx, sy = o.sel.x(), o.sel.y()
+o.set_tool("lens")
+drag(o, (320, 220), (350, 220))                       # centre (320,220) : sur le repère vert, rayon 30
+lens = o.items[-1]
+c, r = lens.lens()
+check("loupe : créée, rayon 30, grossissement x2", lens.kind == "lens" and abs(r - 30) < 1 and lens.zoom == 2.0, (r, lens.zoom))
+with_lens = o.result_image()
+o.items.pop()
+without = o.result_image()
+o.items.append(lens)
+edge = (int(c.x() + 25 - sx), int(c.y() - sy))        # à 25 px du centre : hors du repère vert (±20) sans loupe, dedans avec x2
+check("loupe : agrandit vraiment (vert visible à 25 px du centre)", px(with_lens, *edge) == (0, 170, 0) and px(without, *edge) != (0, 170, 0), (px(with_lens, *edge), px(without, *edge)))
+ring = px(with_lens, int(c.x() + r - sx), int(c.y() - sy))
+check("loupe : liseré neutre (blanc, sans couleur d'outil)", min(ring) >= 200 and max(ring) - min(ring) < 40, ring)
+
+o.set_tool("select")
+old_sel = QRect(o.sel)
+drag(o, (320, 220), (420, 320))
+c2, r2 = lens.lens()
+check("loupe : se déplace à la souris", abs(c2.x() - 420) < 2 and abs(c2.y() - 320) < 2 and o.sel == old_sel, (c2, o.sel))
+check("loupe : garde sa taille en se déplaçant", abs(r2 - 30) < 1, r2)
+drag(o, (int(c2.x() + 30), int(c2.y())), (int(c2.x() + 60), int(c2.y())))
+check("loupe : se redimensionne en tirant son bord", abs(lens.lens()[1] - 60) < 2, lens.lens()[1])
+n = len(o.items)
+o.set_tool("lens")
+drag(o, (int(c2.x()), int(c2.y())), (int(c2.x() + 20), int(c2.y())))
+check("outil Loupe sur une loupe existante : déplace, ne crée pas une seconde loupe", len(o.items) == n and lens.lens()[0] != c2, len(o.items))
+pos = QPointF(lens.lens()[0])
+o.wheelEvent(QWheelEvent(pos, pos, QPoint(0, 0), QPoint(0, 120), Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False))
+check("molette : le grossissement augmente (x2,25)", lens.zoom == 2.25, lens.zoom)
+for _ in range(30):
+    o.wheelEvent(QWheelEvent(pos, pos, QPoint(0, 0), QPoint(0, -120), Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False))
+check("molette : grossissement borné à x1,25 minimum", lens.zoom == 1.25, lens.zoom)
+o.finish("cancel")
+
 failed = [n for n, ok in results if not ok]
 print(f"\n{len(results) - len(failed)}/{len(results)} vérifications OK")
 sys.exit(1 if failed else 0)

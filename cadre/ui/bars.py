@@ -20,7 +20,7 @@ TOOL_DEFS = [
     ("text", "text", "Texte"),
     ("step", "step", "Numéro"),
     ("blur", "blur", "Flouter"),
-    ("lens", "lens", "Loupe : agrandit une partie de l'image"),
+    ("lens", "lens", "Loupe : agrandit ce qui est dessous. Déplace-la, tire son bord pour la redimensionner, molette pour le zoom"),
 ]
 
 

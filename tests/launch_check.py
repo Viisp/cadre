@@ -10,6 +10,17 @@ from ctypes import wintypes
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+def _autre_instance_ouverte():
+    """Cadre ne tolère qu'une instance : si la tienne tourne, le test s'effacerait devant elle et mentirait."""
+    out = subprocess.run(["powershell", "-NoProfile", "-Command",
+                          "@(Get-Process Cadre -ErrorAction SilentlyContinue).Count"], capture_output=True, text=True).stdout.strip()
+    return out not in ("", "0")
+
+
+if _autre_instance_ouverte():
+    sys.exit("Une instance de Cadre est déjà ouverte : quitte-la (icône près de l'horloge, Quitter) puis relance ce test.")
 tmp = Path(tempfile.mkdtemp(prefix="cadre-launch-"))
 (tmp / "Cadre").mkdir()
 cmd = [sys.argv[1]] if len(sys.argv) > 1 else [str(ROOT / ".venv" / "Scripts" / "pythonw.exe"), str(ROOT / "main.py")]

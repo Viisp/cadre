@@ -17,6 +17,12 @@ class Item:
     pts: list = field(default_factory=list)     # QPointF, coordonnées logiques du bureau virtuel
     text: str = ""
     n: int = 0
+    zoom: float = 2.0                           # grossissement de la loupe
+
+    def lens(self):
+        """(centre, rayon) d'une loupe : le premier point est le centre, le dernier fixe le rayon."""
+        c = self.pts[0]
+        return c, math.hypot(self.pts[-1].x() - c.x(), self.pts[-1].y() - c.y())
 
     def rect(self):
         a, b = self.pts[0], self.pts[-1]
@@ -110,11 +116,10 @@ def paint_item(p, it, bg):
             p.drawImage(r, small.scaled(src.size(), Qt.IgnoreAspectRatio, Qt.FastTransformation))
 
     elif it.kind == "lens" and bg is not None:
-        c = it.pts[0]
-        radius = math.hypot(it.pts[-1].x() - c.x(), it.pts[-1].y() - c.y())
+        c, radius = it.lens()
         if radius >= 6:
             s = bg.devicePixelRatio()
-            half = radius / 2                                    # zoom x2 : on lit un carré deux fois plus petit
+            half = radius / it.zoom                              # on lit une zone `zoom` fois plus petite que la loupe
             path = QPainterPath()
             path.addEllipse(c, radius, radius)
             p.setClipPath(path)
@@ -122,7 +127,9 @@ def paint_item(p, it, bg):
             p.drawPixmap(QRectF(c.x() - radius, c.y() - radius, radius * 2, radius * 2), bg,
                          QRectF((c.x() - half) * s, (c.y() - half) * s, half * 2 * s, half * 2 * s))
             p.setClipping(False)
-            p.setPen(QPen(col, it.width, Qt.SolidLine))
-            p.setBrush(Qt.NoBrush)
+            p.setBrush(Qt.NoBrush)                               # liseré neutre : blanc fin sur filet sombre, lisible partout
+            p.setPen(QPen(QColor(0, 0, 0, 110), 4))
+            p.drawEllipse(c, radius + 1, radius + 1)
+            p.setPen(QPen(QColor(255, 255, 255, 240), 2))
             p.drawEllipse(c, radius, radius)
     p.restore()
