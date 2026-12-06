@@ -149,10 +149,10 @@ class HistoryPage(QWidget):
     def refresh(self):
         self.setUpdatesEnabled(False)
         while self.holder.count():
-            item = self.holder.takeAt(0)
-            if item.widget():
-                item.widget().setParent(None)
-                item.widget().deleteLater()
+            w = self.holder.takeAt(0).widget()
+            if w is not None:
+                w.setParent(None)
+                w.deleteLater()
         self.cards, self.sections = {}, []
         entries = list_entries(self.cfg["folder"])
         if not entries:

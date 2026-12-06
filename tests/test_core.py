@@ -91,5 +91,27 @@ check("réglages : valeur conservée après relecture", Config()["hotkey_vk"] ==
 log("test")
 check("journal : écrit", (tmp / "Cadre" / "cadre.log").read_text(encoding="utf-8").strip().endswith("test"))
 
+# 6) fenêtre : l'historique se rafraîchit plusieurs fois (affichage, retour au premier plan), vide puis plein, sans erreur
+from cadre.ui.theme import QSS
+from cadre.ui.window import MainWindow
+
+app.setStyleSheet(QSS)
+cfg.set("folder", str(tmp / "vide"))
+win = MainWindow(cfg)
+win.set_hotkey_text("Insert")
+errors = []
+sys.excepthook = lambda k, v, tb: errors.append(f"{k.__name__}: {v}")
+win.show()                      # premier rafraîchissement (showEvent), historique vide
+win.history.refresh()           # deuxième : c'est ce qui plantait au lancement visible
+cfg.set("folder", str(folder))
+for _ in range(3):
+    win.history.refresh()
+    app.processEvents()
+win.history.shown = 1
+win.history.refresh()           # « Afficher plus »
+app.processEvents()
+check("historique : rafraîchissements successifs sans erreur", not errors, errors)
+check("historique : cartes affichées", len(win.history.cards) == 1, len(win.history.cards))
+
 print(f"\n{sum(results)}/{len(results)} vérifications OK")
 sys.exit(0 if all(results) else 1)
