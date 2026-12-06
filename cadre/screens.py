@@ -1,0 +1,93 @@
+"""Capture du bureau (tous les écrans) et liste des fenêtres visibles, de la plus haute à la plus basse."""
+import ctypes
+from ctypes import wintypes
+
+from PySide6.QtCore import QRect, QRectF
+from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPixmap
+
+_user32 = ctypes.windll.user32
+_dwm = ctypes.windll.dwmapi
+_ENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+DWMWA_EXTENDED_FRAME_BOUNDS, DWMWA_CLOAKED = 9, 14
+GWL_EXSTYLE, WS_EX_TOOLWINDOW, WS_EX_APPWINDOW = -20, 0x80, 0x40000
+SKIP_CLASSES = {"Progman", "WorkerW", "Windows.UI.Core.CoreWindow"}
+
+
+def grab_desktop():
+    """Renvoie (pixmap du bureau entier, rectangle logique du bureau virtuel, échelle). Tous les écrans côte à côte."""
+    screens = QGuiApplication.screens()
+    virt = QRect()
+    for s in screens:
+        virt = virt.united(s.geometry())
+    scale = max(s.devicePixelRatio() for s in screens)
+    canvas = QPixmap(round(virt.width() * scale), round(virt.height() * scale))
+    canvas.fill(QColor("#000000"))
+    p = QPainter(canvas)
+    for s in screens:
+        shot = s.grabWindow(0)
+        g = s.geometry()
+        p.drawPixmap(QRectF((g.x() - virt.x()) * scale, (g.y() - virt.y()) * scale, g.width() * scale, g.height() * scale),
+                     shot, QRectF(shot.rect()))
+    p.end()
+    canvas.setDevicePixelRatio(scale)
+    return canvas, virt, scale
+
+
+def window_rects(scale=1.0):
+    """Rectangles (en pixels logiques du bureau virtuel) des fenêtres visibles, la plus haute en premier."""
+    out = []
+
+    def visit(hwnd, _):
+        if not _user32.IsWindowVisible(hwnd) or _user32.IsIconic(hwnd):
+            return True
+        cloaked = wintypes.DWORD(0)
+        _dwm.DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, ctypes.byref(cloaked), 4)
+        if cloaked.value:
+            return True
+        ex = _user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+        if ex & WS_EX_TOOLWINDOW and not ex & WS_EX_APPWINDOW:
+            return True
+        cls = ctypes.create_unicode_buffer(256)
+        _user32.GetClassNameW(hwnd, cls, 256)
+        if cls.value in SKIP_CLASSES:
+            return True
+        r = wintypes.RECT()
+        if _dwm.DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, ctypes.byref(r), ctypes.sizeof(r)) != 0:
+            _user32.GetWindowRect(hwnd, ctypes.byref(r))
+        w, h = r.right - r.left, r.bottom - r.top
+        if w >= 40 and h >= 40:
+            out.append(QRect(round(r.left / scale), round(r.top / scale), round(w / scale), round(h / scale)))
+        return True
+
+    _user32.EnumWindows(_ENUMPROC(visit), 0)
+    return out
+
+
+_kernel32 = ctypes.windll.kernel32
+_user32.GetForegroundWindow.restype = wintypes.HWND
+_user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+_user32.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
+_user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+_user32.BringWindowToTop.argtypes = [wintypes.HWND]
+_user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+
+
+def force_foreground(hwnd):
+    """Donne le focus clavier à la fenêtre même si une autre application (un jeu, par exemple) est au premier plan.
+    Sans cela Windows peut refuser, et Échap / Ctrl+C partiraient vers l'autre application. Renvoie True si obtenu."""
+    hwnd = wintypes.HWND(hwnd)
+    front = _user32.GetForegroundWindow()
+    if front == hwnd.value:
+        return True
+    me = _kernel32.GetCurrentThreadId()
+    theirs = _user32.GetWindowThreadProcessId(front, None) if front else 0
+    attached = bool(theirs and theirs != me and _user32.AttachThreadInput(me, theirs, True))
+    try:
+        _user32.ShowWindow(hwnd, 5)
+        _user32.BringWindowToTop(hwnd)
+        _user32.SetForegroundWindow(hwnd)
+    finally:
+        if attached:
+            _user32.AttachThreadInput(me, theirs, False)
+    return _user32.GetForegroundWindow() == hwnd.value

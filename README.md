@@ -1,0 +1,37 @@
+# Cadre
+
+Capture d'écran pour Windows : une touche (par défaut **Insert**), tu choisis une zone ou une fenêtre à la souris, tu annotes, tu copies. Tout reste sur ton PC.
+
+## Fonctions
+
+- **Raccourci global** (Insert, modifiable) : fonctionne depuis n'importe quelle application, même en plein jeu.
+- **Zone ou fenêtre** : glisse pour choisir une zone, ou clique sur une fenêtre pour la prendre entière. Tous les écrans sont couverts.
+- **Loupe de précision** pendant le choix : pixels agrandis, coordonnées et couleur sous le curseur.
+- **Annotations en place** : crayon, surligneur, flèche, rectangle, cercle, texte, numéros, flou, loupe qui agrandit. Annuler / rétablir, couleurs, trois épaisseurs.
+- **Ctrl+C** copie l'image, **Ctrl+S** l'enregistre, **Ctrl+Maj+S** choisit l'emplacement, **Échap** ferme, double-clic ou **Entrée** copie.
+- **Historique** : galerie de toutes tes captures, par jour, avec copie, ouverture dans le dossier et corbeille.
+- Icône près de l'horloge, instance unique, lancement avec Windows.
+
+## Installation
+
+Python 3.11 ou plus récent, Windows 10/11.
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python -m pip install PySide6-Essentials pillow numpy
+.\.venv\Scripts\pythonw main.py
+```
+
+Installeur : `build.ps1` (PyInstaller + Inno Setup 6) produit `installer\Output\Cadre-Setup-*.exe`.
+
+## Données
+
+Réglages et journal : `%APPDATA%\Cadre` (`config.json`, `cadre.log`). Captures : `Images\Cadre` par défaut, réglable.
+
+## Tests
+
+```powershell
+.\.venv\Scripts\python tests\test_editor.py   # éditeur : sélection, outils, annuler, déplacer, copier
+.\.venv\Scripts\python tests\test_core.py     # raccourci, conflits, historique, miniatures
+.\.venv\Scripts\python tests\e2e_real.py      # réel : à lancer quand le PC est libre (simule souris et clavier)
+```

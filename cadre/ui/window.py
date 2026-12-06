@@ -1,0 +1,95 @@
+"""Fenêtre principale : barre latérale + pages."""
+from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtGui import QIcon, QPixmap
+from PySide6.QtWidgets import (QButtonGroup, QHBoxLayout, QLabel, QMainWindow, QPushButton, QStackedWidget,
+                               QVBoxLayout, QWidget)
+
+from .. import system
+from ..config import ASSETS
+from . import icons
+from .pages import HistoryPage, SettingsPage
+from .theme import C
+from .widgets import label
+
+
+class MainWindow(QMainWindow):
+    hidden_to_tray = Signal()
+
+    def __init__(self, cfg):
+        super().__init__()
+        self.setWindowTitle("Cadre")
+        self.setWindowIcon(QIcon(str(ASSETS / "app.ico")))
+        self.resize(980, 700)
+        self.setMinimumSize(780, 540)
+        self.quitting = False
+
+        root = QWidget()
+        root.setObjectName("root")
+        self.setCentralWidget(root)
+        lay = QHBoxLayout(root)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+
+        side = QWidget()
+        side.setObjectName("sidebar")
+        side.setFixedWidth(220)
+        sl = QVBoxLayout(side)
+        sl.setContentsMargins(16, 20, 16, 16)
+        sl.setSpacing(2)
+
+        brand = QHBoxLayout()
+        brand.setContentsMargins(4, 0, 0, 0)
+        brand.setSpacing(10)
+        logo = QLabel()
+        pm = QPixmap(str(ASSETS / "logo.png")).scaled(56, 56, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        pm.setDevicePixelRatio(2)
+        logo.setPixmap(pm)
+        logo.setFixedSize(28, 28)
+        brand.addWidget(logo)
+        name = label("Cadre", "h2")
+        name.setStyleSheet("font-size: 15px;")
+        brand.addWidget(name)
+        brand.addStretch()
+        sl.addLayout(brand)
+        sl.addSpacing(24)
+
+        self.stack = QStackedWidget()
+        self.history = HistoryPage(cfg)
+        self.settings = SettingsPage(cfg)
+        pages = [("Historique", "clock", self.history), ("Réglages", "sliders", self.settings)]
+        self.group = QButtonGroup(self)
+        self.group.setExclusive(True)
+        for i, (text, ic, pg) in enumerate(pages):
+            b = QPushButton(text)
+            b.setObjectName("nav")
+            b.setCheckable(True)
+            b.setCursor(Qt.PointingHandCursor)
+            b.setIcon(icons.icon(ic, C.t2, C.t1))
+            b.setIconSize(QSize(16, 16))
+            b.setChecked(i == 0)
+            b.clicked.connect(lambda _=False, idx=i: self.stack.setCurrentIndex(idx))
+            self.group.addButton(b)
+            sl.addWidget(b)
+            self.stack.addWidget(pg)
+        sl.addStretch()
+        self.footer = label("", "faint")
+        sl.addWidget(self.footer)
+
+        lay.addWidget(side)
+        lay.addWidget(self.stack, 1)
+
+    def set_hotkey_text(self, text):
+        self.footer.setText(f"Capture : {text}")
+        self.history.set_hotkey_text(text)
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        system.style_titlebar(int(self.winId()))
+
+    def closeEvent(self, e):
+        if self.quitting:
+            e.accept()
+        else:
+            e.ignore()
+            self.hide()
+            self.hidden_to_tray.emit()
