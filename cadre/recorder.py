@@ -212,11 +212,11 @@ def build_command(ff, enc, fps, cursor, x, y, w, h, path, mic=None, mic_gain=1.0
                 "-offset_x", str(x), "-offset_y", str(y), "-video_size", f"{w}x{h}", "-i", "desktop"]
     inputs = []                                          # (indice d'entrée, volume)
     if mic:
-        cmd += ["-f", "dshow", "-audio_buffer_size", "50", "-use_wallclock_as_timestamps", "1", "-i", f"audio={mic}"]
+        cmd += ["-f", "dshow", "-thread_queue_size", "1024", "-rtbufsize", "16M", "-audio_buffer_size", "50", "-use_wallclock_as_timestamps", "1", "-i", f"audio={mic}"]
         inputs.append((len(inputs) + 1, mic_gain))
     if port:
         # flux continu (les silences sont comblés à la source) : l'horodatage suit le nombre d'échantillons
-        cmd += ["-f", "s16le", "-ar", str(sys_rate), "-ac", "2", "-i", f"tcp://127.0.0.1:{port}?listen=1"]
+        cmd += ["-f", "s16le", "-thread_queue_size", "1024", "-ar", str(sys_rate), "-ac", "2", "-i", f"tcp://127.0.0.1:{port}?listen=1"]
         inputs.append((len(inputs) + 1, sys_gain))
     if inputs:
         # horodatage par l'horloge : micro et son de l'ordinateur restent calés sur l'image ; les trous sont comblés par du silence
@@ -256,6 +256,7 @@ class Loopback(threading.Thread):
         self.chunks = []
         self.lock = threading.Lock()
         self.t0 = None
+        self.last = 0.0                                  # heure du dernier paquet reçu de Windows
 
     def mark_start(self):
         """Appelé juste avant de lancer ffmpeg : le son compte à partir d'ici (ffmpeg met un moment à ouvrir sa connexion)."""
@@ -278,6 +279,7 @@ class Loopback(threading.Thread):
     def _on_audio(self, data, frames, _info, _status):
         with self.lock:
             self.chunks.append(data)
+            self.last = time.perf_counter()
         return (None, 0)                                 # paContinue
 
     def _stereo(self, raw):
@@ -322,8 +324,11 @@ class Loopback(threading.Thread):
                     out = self._stereo(raw)
                     self.sock.sendall(out)
                     sent += len(out) // 4
-                due = int((time.perf_counter() - t0) * self.rate)
-                if due - sent > self.BEHIND * self.rate:     # rien ne joue : silence jusqu'à l'heure, moins une marge
+                now = time.perf_counter()
+                due = int((now - t0) * self.rate)
+                # silence seulement si Windows n'envoie vraiment plus rien : un simple retard (jeu qui charge le processeur,
+                # horloge de la carte son un peu plus lente) ne doit pas glisser de trou au milieu du son
+                if due - sent > self.BEHIND * self.rate and now - self.last > self.BEHIND:
                     gap = due - sent - int(0.04 * self.rate)
                     self.sock.sendall(bytes(gap * 4))
                     sent += gap
