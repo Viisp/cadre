@@ -137,19 +137,20 @@ def detect_dda(enc, force=False):
     ff, ok = ffmpeg_path(), False
     _dda["gpu_scale"] = False
 
-    def probe(vf):
-        r = subprocess.run([ff, "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "ddagrab=framerate=30:video_size=256x256",
-                            "-frames:v", "5", *vf, *encoder_args(enc), "-f", "null", "-"],
+    def probe(vf, pix=()):
+        r = subprocess.run([ff, "-hide_banner", "-loglevel", "error", *HW_DEVICE, "-filter_complex",
+                            ",".join(["ddagrab=framerate=30:video_size=256x256", *vf]) + "[v]", "-map", "[v]",
+                            "-frames:v", "5", *encoder_args(enc), *pix, "-f", "null", "-"],
                            capture_output=True, timeout=20, creationflags=NO_WINDOW)
         return r.returncode == 0, r.stderr.decode("utf-8", "replace").strip()[-200:]
 
     if ff and dxgi_outputs():
         try:
-            ok, err = probe([] if is_hw(enc) else ["-vf", "hwdownload,format=bgra", "-pix_fmt", "yuv420p"])
+            ok, err = probe([] if is_hw(enc) else ["hwdownload", "format=bgra"], () if is_hw(enc) else ("-pix_fmt", "yuv420p"))
             if not ok:
                 log(f"duplication du bureau indisponible : {err}")
             elif is_hw(enc):
-                _dda["gpu_scale"] = probe(["-vf", "scale_d3d11=width=128:height=128"])[0]
+                _dda["gpu_scale"] = probe(["scale_d3d11=width=128:height=128"])[0]
         except (OSError, subprocess.TimeoutExpired):
             pass
     _dda["ok"] = ok
@@ -169,20 +170,26 @@ def scaled_size(w, h, max_h):
     return even(round(w * max_h / h)), even(max_h)
 
 
-def video_out_args(enc, dda, codec="h264", quality="normal", size=None):
+# carte graphique ouverte par ffmpeg avant tout le reste : la créer prend ~0,2 s (bien plus quand un jeu l'occupe), et si
+# ddagrab le faisait lui-même au départ, l'image commencerait d'autant après le son
+HW_DEVICE = ["-init_hw_device", "d3d11va=cadre", "-filter_hw_device", "cadre"]
+
+
+def video_filters(enc, dda, size=None):
     """Avec ddagrab, l'image arrive sur la carte graphique : NVENC la prend telle quelle (réduite sur place si besoin) ;
     l'encodage par le processeur doit d'abord la rapatrier."""
     scale = f"scale={size[0]}:{size[1]}:flags=fast_bilinear" if size else None     # bicubique : 2,3 fois plus de processeur
     if dda and is_hw(enc):
         if not size:
-            vf = None
-        elif _dda.get("gpu_scale"):
-            vf = f"scale_d3d11=width={size[0]}:height={size[1]}"
-        else:
-            vf = f"hwdownload,format=bgra,{scale}"
-        return (["-vf", vf] if vf else []) + encoder_args(enc, codec, quality)
-    chain = ",".join(c for c in ("hwdownload,format=bgra" if dda else None, scale) if c)
-    return (["-vf", chain] if chain else []) + encoder_args(enc, codec, quality) + ["-pix_fmt", "yuv420p"]
+            return []
+        if _dda.get("gpu_scale"):
+            return [f"scale_d3d11=width={size[0]}:height={size[1]}"]
+        return ["hwdownload", "format=bgra", scale]
+    return [c for c in ("hwdownload,format=bgra" if dda else None, scale) if c]
+
+
+def video_codec_args(enc, dda, codec="h264", quality="normal"):
+    return encoder_args(enc, codec, quality) + ([] if dda and is_hw(enc) else ["-pix_fmt", "yuv420p"])
 
 
 QUALITY = {"light": 28, "normal": 23, "high": 19, "max": 16}     # plus petit = plus net (et plus lourd)
@@ -241,44 +248,51 @@ def build_command(ff, enc, fps, cursor, x, y, w, h, path, mic=None, mic_gain=1.0
                   codec="h264", quality="normal", max_h=0, audio_kbps=160):
     """Ligne de commande ffmpeg : image de l'écran, micro (DirectShow) et son de l'ordinateur (flux local), mixés dans un seul MP4.
     dda = (output_idx, x, y) : capture par duplication du bureau sur cet écran ; None : capture GDI."""
-    cmd = [ff, "-hide_banner", "-loglevel", "error", "-y"]
-    if dda:
-        idx, dx, dy = dda
-        cmd += ["-f", "lavfi", "-thread_queue_size", "64",
-                "-i", f"ddagrab=output_idx={idx}:framerate={fps}:draw_mouse={1 if cursor else 0}:offset_x={dx}:offset_y={dy}:video_size={w}x{h}"]
-    else:
-        cmd += ["-f", "gdigrab", "-thread_queue_size", "64", "-framerate", str(fps), "-draw_mouse", "1" if cursor else "0",
-                "-offset_x", str(x), "-offset_y", str(y), "-video_size", f"{w}x{h}", "-i", "desktop"]
+    # ffmpeg ouvre ses entrées l'une après l'autre et chacune démarre à zéro. Le son d'abord (le micro met ~0,4 s à s'ouvrir),
+    # l'image ensuite : avec ddagrab, c'est une source du graphe de filtres, qui démarre au moment où tout est ouvert, sur une
+    # carte graphique déjà prête. L'image ouverte en premier donnait une première image figée puis un trou au début, et un son
+    # décalé d'autant.
+    # -stats_period : ffmpeg ne regarde la touche q (arrêt) qu'à ce rythme (0,5 s par défaut, le fichier finissait après la barre)
+    cmd = [ff, "-hide_banner", "-loglevel", "level+info", "-nostats", "-stats_period", "0.05", "-y", *(HW_DEVICE if dda else [])]
     inputs = []                                          # (indice d'entrée, volume)
     if mic:
         cmd += ["-f", "dshow", "-thread_queue_size", "1024", "-rtbufsize", "16M", "-audio_buffer_size", "50", "-use_wallclock_as_timestamps", "1", "-i", f"audio={mic}"]
-        inputs.append((len(inputs) + 1, mic_gain))
+        inputs.append((len(inputs), mic_gain))
     if port:
-        # flux continu (les silences sont comblés à la source) : l'horodatage suit le nombre d'échantillons
-        cmd += ["-f", "s16le", "-thread_queue_size", "1024", "-ar", str(sys_rate), "-ac", "2", "-i", f"tcp://127.0.0.1:{port}?listen=1"]
-        inputs.append((len(inputs) + 1, sys_gain))
+        # flux continu (les silences sont comblés à la source) : l'horodatage suit le nombre d'échantillons, à partir de la
+        # connexion de ffmpeg, qui démarre l'image aussitôt après
+        cmd += ["-f", "s16le", "-thread_queue_size", "1024", "-ar", str(sys_rate), "-ac", "2", "-i", f"tcp://127.0.0.1:{port}"]
+        inputs.append((len(inputs), sys_gain))
+    chain = video_filters(enc, bool(dda), scaled_size(w, h, max_h))
+    if dda:
+        idx, dx, dy = dda
+        source = f"ddagrab=output_idx={idx}:framerate={fps}:draw_mouse={1 if cursor else 0}:offset_x={dx}:offset_y={dy}:video_size={w}x{h}"
+        parts = [",".join([source, *chain]) + "[v]"]
+    else:
+        cmd += ["-f", "gdigrab", "-thread_queue_size", "64", "-framerate", str(fps), "-draw_mouse", "1" if cursor else "0",
+                "-offset_x", str(x), "-offset_y", str(y), "-video_size", f"{w}x{h}", "-i", "desktop"]
+        parts = [f"[{len(inputs)}:v]" + (",".join(chain) or "null") + "[v]"]
+    graphs = [";".join(parts)]                           # l'image seule dans son graphe : elle démarre sans attendre le son
+    maps = ["-map", "[v]"]
     if inputs:
         # horodatage par l'horloge : micro et son de l'ordinateur restent calés sur l'image ; les trous sont comblés par du silence
         parts = [f"[{i}:a]volume={g:g},aresample=48000:async=1000[a{i}]" for i, g in inputs]
         if len(inputs) == 2:
-            parts.append("[a1][a2]amix=inputs=2:duration=longest:normalize=0[aout]")
+            parts.append("[a0][a1]amix=inputs=2:duration=longest:normalize=0[aout]")
             out = "[aout]"
         else:
             out = f"[a{inputs[0][0]}]"
-        cmd += ["-filter_complex", ";".join(parts), "-map", "0:v", "-map", out, "-c:a", "aac", "-b:a", f"{audio_kbps}k"]
-    # MP4 fragmenté, une image clé toutes les 2 s : lisible même si l'enregistrement est interrompu brutalement
-    return cmd + [*video_out_args(enc, bool(dda), codec, quality, scaled_size(w, h, max_h)), "-g", str(fps * 2),
-                  "-movflags", "+frag_keyframe+empty_moov+default_base_moof", "-flush_packets", "1", path]
-
-
-def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+        graphs.append(";".join(parts))
+        maps += ["-map", out, "-c:a", "aac", "-b:a", f"{audio_kbps}k"]
+    # MP4 fragmenté, une image clé toutes les 2 s : lisible même si l'enregistrement est interrompu brutalement. En-tête écrit
+    # avec le premier fragment (delay_moov) et non vide d'avance : il peut alors dire que l'image commence à 0 malgré le décalage
+    # des images B de l'encodeur, sinon l'image partait 83 ms après le son.
+    return cmd + [a for g in graphs for a in ("-filter_complex", g)] + [*maps, *video_codec_args(enc, bool(dda), codec, quality), "-g", str(fps * 2),
+                  "-movflags", "+frag_keyframe+delay_moov+default_base_moof", "-flush_packets", "1", path]
 
 
 class Loopback(threading.Thread):
-    """Son de l'ordinateur (WASAPI loopback, comme OBS) envoyé à ffmpeg par une connexion locale.
+    """Son de l'ordinateur (WASAPI loopback, comme OBS) envoyé à ffmpeg par une connexion locale (ffmpeg vient s'y brancher).
     Le périphérique est lu dans son propre format (souvent 48 ou 96 kHz, 2 à 8 canaux), ramené en stéréo. Windows n'envoie rien
     quand rien ne joue : le flux est alors complété par du silence, calé sur l'horloge, pour que le son reste continu et synchrone."""
 
@@ -286,7 +300,12 @@ class Loopback(threading.Thread):
 
     def __init__(self, gain=1.0):
         super().__init__(daemon=True)
-        self.gain, self.port = gain, free_port()
+        self.gain = gain
+        self.server = socket.socket()
+        self.server.bind(("127.0.0.1", 0))
+        self.server.listen(1)
+        self.server.settimeout(0.05)
+        self.port = self.server.getsockname()[1]
         self.ready, self.error = threading.Event(), None
         self.halt = threading.Event()
         self.sock = None
@@ -298,7 +317,7 @@ class Loopback(threading.Thread):
         self.last = 0.0                                  # heure du dernier paquet reçu de Windows
 
     def mark_start(self):
-        """Appelé juste avant de lancer ffmpeg : le son compte à partir d'ici (ffmpeg met un moment à ouvrir sa connexion)."""
+        """Le son compte à partir d'ici : quand ffmpeg se branche, juste avant d'ouvrir l'image."""
         with self.lock:
             self.chunks.clear()
             self.t0 = time.perf_counter()
@@ -342,18 +361,18 @@ class Loopback(threading.Thread):
         try:
             self.open()
             self.ready.set()                             # ffmpeg peut démarrer avec le bon format
-            for _ in range(100):                         # ffmpeg ouvre sa porte en quelques centaines de ms
+            end = time.perf_counter() + 15                # ffmpeg ouvre d'abord le micro (~0,4 s)
+            while self.sock is None:
                 if self.halt.is_set():
                     return
+                if time.perf_counter() > end:
+                    raise OSError("ffmpeg ne s'est pas branché")
                 try:
-                    self.sock = socket.create_connection(("127.0.0.1", self.port), timeout=0.3)
-                    break
-                except OSError:
-                    time.sleep(0.1)
-            if self.sock is None:
-                raise OSError("ffmpeg n'écoute pas")
-            if self.t0 is None:
-                self.mark_start()
+                    self.sock, _ = self.server.accept()
+                except (socket.timeout, BlockingIOError):
+                    pass
+            self.sock.settimeout(None)
+            self.mark_start()                            # ffmpeg ouvre l'image aussitôt : même point de départ
             t0, sent = self.t0, 0
             while not self.halt.is_set():
                 time.sleep(0.02)
@@ -387,11 +406,12 @@ class Loopback(threading.Thread):
 
     def close(self):
         self.halt.set()
-        try:
-            if self.sock:
-                self.sock.close()
-        except OSError:
-            pass
+        for s in (self.sock, self.server):
+            try:
+                if s:
+                    s.close()
+            except OSError:
+                pass
 
 
 def even(n):
@@ -483,27 +503,37 @@ class Recorder(QObject):
         log(f"enregistrement : {w}x{h} en ({x},{y}), {self.cfg['fps']} i/s, {enc}, "
             f"capture {'ddagrab écran ' + str(dda[0]) if dda else 'gdigrab'}, {self.cfg['rec_codec']} {self.cfg['rec_quality']} "
             f"{self.cfg['rec_height'] or 'origine'}, audio : {self.audio or 'aucun'}")
-        if self.loop:
-            self.loop.mark_start()
         self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=NO_WINDOW)
         if not _bind_to_app(self.proc):
             log("ffmpeg n'a pas pu être lié à Cadre (objet tâche)")
-        self.path, self.t0, self.active = path, time.time(), True
+        self.path, self.t0, self.active = path, None, True
+        self._launched = time.time()
         self._stderr = []
-        threading.Thread(target=lambda: self._stderr.append(self.proc.stderr.read()), daemon=True).start()
+        threading.Thread(target=self._read_log, args=(self.proc,), daemon=True).start()
         self._poll = QTimer(self)                       # ffmpeg qui s'arrête seul = problème à signaler
         self._poll.setInterval(500)
         self._poll.timeout.connect(self._check)
         self._poll.start()
 
+    def _read_log(self, proc):
+        """Lit ce que dit ffmpeg : le film commence vraiment quand toutes les entrées sont ouvertes (« Press [q] »), c'est là que
+        le chronomètre de la barre démarre, pour qu'il corresponde à la durée du fichier. Garde les erreurs."""
+        for raw in proc.stderr:
+            line = raw.decode("utf-8", "replace").strip()
+            if self.t0 is None and "Press [q]" in line and proc is self.proc:
+                self.t0 = time.time()
+                log(f"ffmpeg prêt en {self.t0 - self._launched:.2f} s")
+            elif line.startswith(("[error]", "[fatal]", "[panic]")):
+                self._stderr.append(line.split("]", 1)[1].strip())
+
     def elapsed(self):
-        return time.time() - self.t0 if self.active else 0.0
+        return time.time() - self.t0 if self.active and self.t0 else 0.0
 
     def _check(self):
         if self.active and self.proc.poll() is not None:
             self.active = False
             self._poll.stop()
-            err = b"".join(self._stderr).decode("utf-8", "replace").strip()
+            err = "\n".join(self._stderr).strip()
             log(f"ffmpeg s'est arrêté seul (code {self.proc.returncode}) : {err[-300:]}")
             self.failed.emit(err.splitlines()[-1] if err else "ffmpeg s'est arrêté")
 
@@ -513,7 +543,7 @@ class Recorder(QObject):
             return
         self.active = False
         self._poll.stop()
-        duration = time.time() - self.t0
+        duration = time.time() - (self.t0 or time.time())
         proc, path = self.proc, self.path
         if self.loop:
             self.loop.close()                            # fin du flux audio, puis arrêt propre de ffmpeg
