@@ -1,48 +1,55 @@
-"""Génère logo.png et app.ico. Si logo-source.jpg existe (logo Higgsfield), il est recadré et recoloré comme pour GrabBox ;
-sinon, logo provisoire dessiné en code : tuile vermillon, cadre de sélection blanc avec ses poignées."""
+"""Icône « verre » : la tuile vient d'une génération Higgsfield (gpt_image_2_6, déc. 2026), enregistrée dans
+assets/logo-verre-source.png. On repère la tuile orange sur le fond sombre, on la recadre, puis on rend
+transparents les coins avec une forme arrondie (même marge et même arrondi que les anciennes icônes).
+Écrit le logo PNG (1024 px) et l'icône Windows (16 à 256 px)."""
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
-OUT = Path(__file__).parent
-ACCENT = np.array([242, 84, 45], dtype=np.float32)
+ASSETS = Path(__file__).resolve().parent
+SOURCE = ASSETS / "logo-verre-source.png"
+PNG_NAME, ICO_NAME = "logo.png", "app.ico"
 N = 1024
 
 
-def from_source(path):
-    src = Image.open(path).convert("RGB")
-    a = np.asarray(src).astype(np.int16)
-    solid = (a[..., 0] > 200) & (a[..., 1] < 130) & (a[..., 2] < 100)
-    cols = np.nonzero(solid.sum(axis=0) > 0.5 * solid.sum(axis=0).max())[0]
-    rows = np.nonzero(solid.sum(axis=1) > 0.5 * solid.sum(axis=1).max())[0]
-    inset = 6
-    left, right, top, bottom = cols.min() + inset, cols.max() - inset, rows.min() + inset, rows.max() - inset
-    side = min(right - left, bottom - top)
-    tile = src.crop((left, top, left + side, top + side)).resize((N, N), Image.LANCZOS)
-    px = np.asarray(tile).astype(np.float32)
-    base_blue = float(np.median(px[N // 16: N // 8, N // 16: N // 8, 2]))
-    t = np.clip((px[..., 2] - base_blue) / (255.0 - base_blue), 0, 1)[..., None]
-    return Image.fromarray((ACCENT + (255.0 - ACCENT) * t).astype(np.uint8), "RGB").convert("RGBA")
+def tile_box(img):
+    """Cadre de la tuile : lignes et colonnes où l'orange occupe au moins la moitié de la largeur maximale
+    (écarte le halo et l'ombre sous la tuile)."""
+    a = np.asarray(img).astype(np.int16)
+    orange = (a[..., 0] > 150) & (a[..., 0] - a[..., 2] > 70)
+    cols, rows = orange.sum(axis=0), orange.sum(axis=1)
+    xs = np.nonzero(cols > 0.5 * cols.max())[0]
+    ys = np.nonzero(rows > 0.5 * rows.max())[0]
+    return xs.min(), ys.min(), xs.max() + 1, ys.max() + 1
 
 
-def drawn():
-    ss = 2
-    im = Image.new("RGBA", (N * ss, N * ss), tuple(int(v) for v in ACCENT) + (255,))
-    d = ImageDraw.Draw(im)
-    x0, y0, x1, y1 = 250 * ss, 290 * ss, 774 * ss, 734 * ss
-    d.rectangle((x0, y0, x1, y1), outline="white", width=44 * ss)
-    for hx, hy in ((x0, y0), (x1, y0), (x0, y1), (x1, y1)):
-        r = 46 * ss
-        d.rectangle((hx - r, hy - r, hx + r, hy + r), fill=tuple(int(v) for v in ACCENT) + (255,), outline="white", width=26 * ss)
-    return im.resize((N, N), Image.LANCZOS)
+def main():
+    src = Image.open(SOURCE).convert("RGB")
+    x0, y0, x1, y1 = tile_box(src)
+    side = max(x1 - x0, y1 - y0)
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    inset = side * 0.012                                     # on rogne un peu le bord sombre de la tuile
+    box = (cx - side / 2 + inset, cy - side / 2 + inset, cx + side / 2 - inset, cy + side / 2 - inset)
+    margin = int(N * 0.04)
+    inner = N - 2 * margin
+    tile = src.resize((inner, inner), Image.LANCZOS, box=box)
+
+    k = 4                                                    # masque dessiné en grand puis réduit : bords lisses
+    mask = Image.new("L", (inner * k, inner * k), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([0, 0, inner * k - 1, inner * k - 1], radius=int(N * 0.215 * k), fill=255)
+    mask = mask.resize((inner, inner), Image.LANCZOS)
+
+    out = Image.new("RGBA", (N, N), (0, 0, 0, 0))
+    piece = tile.convert("RGBA")
+    piece.putalpha(mask)
+    out.alpha_composite(piece, (margin, margin))
+
+    out.save(ASSETS / PNG_NAME)
+    small = out.filter(ImageFilter.UnsharpMask(radius=1, percent=40, threshold=2))
+    small.save(ASSETS / ICO_NAME, sizes=[(s, s) for s in (16, 20, 24, 32, 40, 48, 64, 128, 256)])
+    print("icône écrite :", ASSETS / PNG_NAME, ASSETS / ICO_NAME)
 
 
-source = OUT / "logo-source.jpg"
-tile = from_source(source) if source.exists() else drawn()
-mask = Image.new("L", (N * 4, N * 4), 0)
-ImageDraw.Draw(mask).rounded_rectangle([0, 0, N * 4 - 1, N * 4 - 1], radius=int(0.2 * N * 4), fill=255)
-tile.putalpha(mask.resize((N, N), Image.LANCZOS))
-tile.resize((256, 256), Image.LANCZOS).save(OUT / "logo.png")
-tile.save(OUT / "app.ico", sizes=[(256, 256), (128, 128), (64, 64), (48, 48), (32, 32), (16, 16)])
-print("logo :", "source Higgsfield" if source.exists() else "provisoire (dessiné en code)")
+if __name__ == "__main__":
+    main()
