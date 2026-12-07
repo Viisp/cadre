@@ -1,1 +1,1 @@
-VERSION = "1.2.9"  # remplacé par la fabrication automatique sur GitHub
+VERSION = "1.2.10"  # remplacé par la fabrication automatique sur GitHub
