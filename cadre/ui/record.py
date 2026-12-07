@@ -101,9 +101,8 @@ class RecordBar(QFrame):
     stop_requested = Signal()
     annotate_requested = Signal()
 
-    HIDE_AFTER = 2500          # ms avant de ranger la barre au démarrage
-    LEAVE_DELAY = 1200         # ms après que la souris l'a quittée
-    REVEAL_BAND = 4            # px en haut de l'écran qui font revenir la barre
+    LEAVE_DELAY = 400          # ms après que la souris l'a quittée
+    REVEAL_BAND = 6            # px en haut de l'écran qui font revenir la barre
 
     def __init__(self, elapsed, hint="dot"):
         super().__init__(None, Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool | Qt.WindowDoesNotAcceptFocus)
@@ -121,7 +120,7 @@ class RecordBar(QFrame):
         self._anim = None
         self._away = 0             # ms passées souris hors de la barre
         self.watch = QTimer(self)  # la souris est lue régulièrement : marche aussi au-dessus d'un jeu
-        self.watch.setInterval(60)
+        self.watch.setInterval(30)
         self.watch.timeout.connect(self._watch_mouse)
         lay = QHBoxLayout(self)
         lay.setContentsMargins(14, 6, 6, 6)
@@ -195,16 +194,14 @@ class RecordBar(QFrame):
         if self.auto_hide:
             self.hint = RecordHint(self.hint_kind, g)
             self._away = 0
+            self.tucked = True                           # elle démarre rangée : seul le témoin est visible
+            self.hint.show()
+            exclude_from_capture(self.hint)
             self.watch.start()
-            QTimer.singleShot(self.HIDE_AFTER, self._maybe_tuck)
 
     # ---------- barre qui se range ----------
     def _hovered(self, pos, margin=24):
         return self.frameGeometry().adjusted(-margin, -margin, margin, margin).contains(pos)
-
-    def _maybe_tuck(self):
-        if self.auto_hide and not self.tucked and not self._hovered(QCursor.pos()):
-            self.tuck()
 
     def _watch_mouse(self):
         pos = QCursor.pos()
@@ -251,7 +248,7 @@ class RecordBar(QFrame):
                 if self.hint:
                     self.hint.show()
                     exclude_from_capture(self.hint)
-        self._animate(up, 0.0, 260, done)
+        self._animate(up, 0.0, 170, done)
 
     def reveal(self):
         """Fait redescendre la barre."""
@@ -267,7 +264,7 @@ class RecordBar(QFrame):
             self.show()
             exclude_from_capture(self)
         self.raise_()
-        self._animate(self.home, 1.0, 220)
+        self._animate(self.home, 1.0, 140)
 
     def dispose(self):
         """Fin de l'enregistrement : la barre et son témoin disparaissent ensemble."""

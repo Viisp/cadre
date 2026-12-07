@@ -446,7 +446,12 @@ class SettingsPage(QWidget):
         card4.add_row(Row("Montrer le curseur", "Dans les enregistrements d'écran", cursor))
         hint = Segmented([("dot", "Point rouge"), ("line", "Liseré"), ("off", "Barre fixe")], cfg["rec_hint"])
         hint.changed.connect(lambda v: cfg.set("rec_hint", v))
-        card4.add_row(Row("Pendant l'enregistrement", "La barre se range en haut et revient quand la souris y monte. Il reste un petit signe qu'on filme", hint))
+        hint_row = Row("Barre pendant l'enregistrement", "Cachée : monte la souris tout en haut au milieu pour l'afficher", hint)
+        hint_row.setToolTip("En plein écran, la barre (minuteur, Arrêter) reste cachée pour ne pas gêner. Monte la souris tout en haut "
+                            "au milieu de l'écran pour la faire apparaître ; elle se cache dès que la souris s'en va.\n"
+                            "Pendant qu'elle est cachée, un point rouge (ou un liseré) en haut de l'écran montre que ça filme.\n"
+                            "« Barre fixe » : la barre reste toujours affichée.")
+        card4.add_row(hint_row)
         sounds = Toggle(cfg["rec_sounds"])
         sounds.toggled.connect(lambda v: cfg.set("rec_sounds", v))
         card4.add_row(Row("Petits sons de début et de fin", "Un « ding » doux avant le démarrage et après l'arrêt, jamais dans la vidéo", sounds))

@@ -216,9 +216,10 @@ def run():
         bar.stop_requested.connect(stop_recording)
         bar.annotate_requested.connect(toggle_annotation)
         rec_ui["region"] = rect
-        bar.show()
-        exclude_from_capture(bar)                         # la barre reste visible à l'écran mais n'apparaît jamais dans la vidéo
-        bar.place(rect)
+        bar.place(rect)                                  # en haut de l'écran : elle démarre rangée, seul le témoin s'affiche
+        if not bar.tucked:
+            bar.show()
+            exclude_from_capture(bar)                     # la barre reste visible à l'écran mais n'apparaît jamais dans la vidéo
         rec_ui["bar"] = bar
         rec_act.setText("Arrêter l'enregistrement")
         tray.setToolTip("Cadre : enregistrement en cours")
