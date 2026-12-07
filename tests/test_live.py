@@ -109,6 +109,42 @@ for _ in range(40):
     app.processEvents()
     time.sleep(0.01)
 
+
+def settle(n=40):
+    for _ in range(n):
+        app.processEvents()
+        time.sleep(0.01)
+
+
+# loupe : le bouton arme le zoom, c'est le clic qui zoome, là où il tombe
+canvas.zoom_target = 2.5
+canvas.set_lens(True)
+settle()
+check("loupe armée : pas de zoom tant qu'on n'a pas cliqué", canvas.zoom_pm is None)
+n_items = len(canvas.items)
+QTest.mouseClick(canvas, Qt.LeftButton, Qt.NoModifier, QPoint(420, 260))
+settle()
+check("clic en mode loupe : zoom centré sur le clic, sans dessiner", canvas.zoom_pm is not None and canvas.view == QPointF(420, 260)
+      and len(canvas.items) == n_items and not canvas.zoom_items, (canvas.view, len(canvas.items)))
+QTest.mouseClick(canvas, Qt.LeftButton, Qt.NoModifier, QPoint(300, 200))
+settle()
+check("reclic : dézoom, la loupe reste armée", canvas.zoom_pm is None and canvas.lens)
+canvas.set_lens(False)
+QTest.mouseClick(canvas, Qt.MiddleButton, Qt.NoModifier, QPoint(150, 120))
+settle()
+check("clic molette sans la loupe : zoom à cet endroit", canvas.zoom_pm is not None and canvas.view == QPointF(150, 120))
+drag(canvas, (60, 60), (160, 120))
+check("zoomé au clic molette : le clic gauche dessine toujours", len(canvas.zoom_items) == 1)
+QTest.mouseClick(canvas, Qt.MiddleButton, Qt.NoModifier, QPoint(150, 120))
+settle()
+check("second clic molette : dézoom", canvas.zoom_pm is None)
+canvas.set_lens(True)
+canvas.toggle_zoom(True, at=QPointF(100, 100))
+settle()
+canvas.set_lens(False)
+settle()
+check("décocher la loupe en plein zoom : dézoom", canvas.zoom_pm is None and not canvas.lens)
+
 # barre d'outils
 got = {"tool": [], "interact": [], "zoom": [], "fade": [], "color": [], "width": []}
 for k in got:

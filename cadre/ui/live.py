@@ -5,7 +5,7 @@ import time
 from ctypes import wintypes
 
 from PySide6.QtCore import QEvent, QPointF, QRect, QRectF, QSize, QTimer, Qt, QVariantAnimation, Signal
-from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPen
+from PySide6.QtGui import QColor, QCursor, QGuiApplication, QPainter, QPen
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QPushButton, QWidget
 
 from ..annot import Item, paint_item, text_font
@@ -66,6 +66,7 @@ class LiveCanvas(QWidget):
         self.edit = None
         self.zoom_pm, self.zoom_level, self.zoom_target, self.view = None, 1.0, 2.5, QPointF(0, 0)
         self.zooming = False                               # vrai de l'entrée en zoom jusqu'à la demande de sortie
+        self.lens = False                                  # mode loupe : le prochain clic zoome là où il tombe
         self.drawing = False
         self.anim = QVariantAnimation(self)
         self.anim.setDuration(170)
@@ -107,7 +108,16 @@ class LiveCanvas(QWidget):
         return self.zoom_items if self.zoom_pm is not None else self.items
 
     # ---------- zoom plein cadre ----------
-    def toggle_zoom(self, on=None):
+    def set_lens(self, on):
+        """Bouton loupe : arme le zoom sans zoomer. Un clic zoome à cet endroit, un autre clic dézoome."""
+        self.lens = on
+        if on:
+            self.setCursor(QCursor(icons.pixmap("lens", "#ffffff", 22), 9, 9))
+        else:
+            self.unsetCursor()
+            self.toggle_zoom(False)
+
+    def toggle_zoom(self, on=None, at=None):
         want = (self.zoom_pm is None) if on is None else on
         if want and self.zoom_pm is None:
             self._commit_text()
@@ -116,7 +126,7 @@ class LiveCanvas(QWidget):
             self.zoom_pm = bg.copy(round(r.x() * scale), round(r.y() * scale), round(r.width() * scale), round(r.height() * scale))
             self.zoom_pm.setDevicePixelRatio(scale)
             self.zoom_items, self.redo_stack = [], []
-            self.view = QPointF(self.mapFromGlobal(QGuiApplication.primaryScreen().availableGeometry().center()))
+            self.view = QPointF(at) if at is not None else QPointF(self.mapFromGlobal(QCursor.pos()))   # zoom là où tu vises
             self.zooming = True
             self._animate(self.zoom_target)
             self.zoom_changed.emit(True)
@@ -193,6 +203,9 @@ class LiveCanvas(QWidget):
         pos = e.position()
         if e.button() == Qt.RightButton:
             self.toggle_zoom(False)
+            return
+        if e.button() == Qt.MiddleButton or (e.button() == Qt.LeftButton and self.lens):
+            self.toggle_zoom(not self.zooming, at=pos)        # clic molette (ou clic en mode loupe) : zoom / dézoom ici
             return
         if e.button() != Qt.LeftButton:
             return
@@ -355,7 +368,7 @@ class LiveToolbar(QFrame):
             self.tools[key] = b
         self.tools["pen"].setChecked(True)
         lay.addWidget(sep(True))
-        self.zoom_btn = self._button("lens", "Zoom plein cadre : la vue suit la souris, molette pour régler, Échap ou clic droit pour sortir", checkable=True)
+        self.zoom_btn = self._button("lens", "Loupe : clique là où zoomer, reclique pour dézoomer. Molette pour régler. Partout : clic molette pour zoomer", checkable=True)
         self.zoom_btn.toggled.connect(self.zoom.emit)
         self.fade_btn = self._button("clock", "Les traits s'effacent seuls au bout de 3 s", checkable=True)
         self.fade_btn.toggled.connect(self.fade.emit)
@@ -435,11 +448,10 @@ def open_live(region, cfg):
     bar.color_changed.connect(canvas.set_color)
     bar.width_changed.connect(canvas.set_width)
     bar.interact.connect(canvas.set_interact)
-    bar.zoom.connect(canvas.toggle_zoom)
+    bar.zoom.connect(canvas.set_lens)
     bar.fade.connect(canvas.set_fade)
     bar.undo.connect(canvas.undo)
     bar.clear.connect(canvas.clear)
-    canvas.zoom_changed.connect(lambda on: (bar.zoom_btn.blockSignals(True), bar.zoom_btn.setChecked(on), bar.zoom_btn.blockSignals(False)))
     canvas.touched.connect(lambda: bring_to_front(bar))
     canvas.exit_requested.connect(bar.closed.emit)
     canvas.present()
