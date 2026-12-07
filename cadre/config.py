@@ -31,7 +31,11 @@ DEFAULTS = {
     "rec_mic_gain": 1.0,
     "rec_sys_gain": 1.0,
     "rec_sounds": True,         # petits sons au début et à la fin de l'enregistrement
-    "fps": 30,                  # images par seconde de l'enregistrement vidéo
+    "fps": 60,                  # images par seconde de l'enregistrement vidéo : 30 | 60 | 120
+    "rec_quality": "normal",    # light | normal | high | max (qualité constante, comme OBS)
+    "rec_height": 0,            # définition maximale : 0 (celle de l'écran) | 1080 | 720
+    "rec_codec": "h264",        # h264 (lu partout) | hevc (H.265, fichiers environ deux fois plus légers)
+    "rec_audio_kbps": 160,      # qualité du son : 128 | 160 | 320
     "cursor": True,             # montrer le curseur dans la vidéo
     "rec_hint": "dot",          # barre rangée pendant l'enregistrement : dot (point rouge) | line (liseré) | off (barre toujours là)
     "tray_hint_shown": False,

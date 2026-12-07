@@ -130,38 +130,76 @@ def dda_target(x, y, w, h, outputs=None):
 
 
 def detect_dda(enc, force=False):
-    """La duplication du bureau marche-t-elle ici avec cet encodeur (ffmpeg 6+, Windows 8+, carte compatible) ? Testé une fois."""
+    """La duplication du bureau marche-t-elle ici avec cet encodeur (ffmpeg 6+, Windows 8+, carte compatible) ? Testé une fois.
+    Vérifie aussi si l'image peut être réduite sur la carte graphique (scale_d3d11), pour les définitions 1080p / 720p."""
     if _dda["ok"] is not None and not force:
         return _dda["ok"]
     ff, ok = ffmpeg_path(), False
+    _dda["gpu_scale"] = False
+
+    def probe(vf):
+        r = subprocess.run([ff, "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "ddagrab=framerate=30:video_size=256x256",
+                            "-frames:v", "5", *vf, *encoder_args(enc), "-f", "null", "-"],
+                           capture_output=True, timeout=20, creationflags=NO_WINDOW)
+        return r.returncode == 0, r.stderr.decode("utf-8", "replace").strip()[-200:]
+
     if ff and dxgi_outputs():
         try:
-            r = subprocess.run([ff, "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "ddagrab=framerate=30:video_size=256x256",
-                                "-frames:v", "5", *video_out_args(enc, True), "-f", "null", "-"],
-                               capture_output=True, timeout=20, creationflags=NO_WINDOW)
-            ok = r.returncode == 0
+            ok, err = probe([] if is_hw(enc) else ["-vf", "hwdownload,format=bgra", "-pix_fmt", "yuv420p"])
             if not ok:
-                log(f"duplication du bureau indisponible : {r.stderr.decode('utf-8', 'replace').strip()[-200:]}")
+                log(f"duplication du bureau indisponible : {err}")
+            elif is_hw(enc):
+                _dda["gpu_scale"] = probe(["-vf", "scale_d3d11=width=128:height=128"])[0]
         except (OSError, subprocess.TimeoutExpired):
             pass
     _dda["ok"] = ok
-    log(f"capture : {'duplication du bureau (ddagrab)' if ok else 'GDI (gdigrab)'}")
+    log(f"capture : {'duplication du bureau (ddagrab)' if ok else 'GDI (gdigrab)'}"
+        + (", réduction sur la carte graphique" if _dda.get("gpu_scale") else ""))
     return ok
 
 
-def video_out_args(enc, dda):
-    """Avec ddagrab, l'image arrive sur la carte graphique : NVENC la prend telle quelle ; x264 doit d'abord la rapatrier."""
-    if dda and enc == "h264_nvenc":
-        return encoder_args(enc)
-    if dda:
-        return ["-vf", "hwdownload,format=bgra", *encoder_args(enc), "-pix_fmt", "yuv420p"]
-    return [*encoder_args(enc), "-pix_fmt", "yuv420p"]
+def is_hw(enc):
+    return enc.endswith("_nvenc")
 
 
-def encoder_args(name):
-    if name == "h264_nvenc":
-        return ["-c:v", "h264_nvenc", "-preset", "p4", "-rc", "vbr", "-cq", "24", "-b:v", "0"]
-    return ["-c:v", "libx264", "-preset", "veryfast", "-crf", "24"]
+def scaled_size(w, h, max_h):
+    """Taille de sortie pour une définition maximale (1080, 720…) ; 0 = taille d'origine. Jamais agrandie, toujours paire."""
+    if not max_h or h <= max_h:
+        return None
+    return even(round(w * max_h / h)), even(max_h)
+
+
+def video_out_args(enc, dda, codec="h264", quality="normal", size=None):
+    """Avec ddagrab, l'image arrive sur la carte graphique : NVENC la prend telle quelle (réduite sur place si besoin) ;
+    l'encodage par le processeur doit d'abord la rapatrier."""
+    scale = f"scale={size[0]}:{size[1]}:flags=bicubic" if size else None
+    if dda and is_hw(enc):
+        if not size:
+            vf = None
+        elif _dda.get("gpu_scale"):
+            vf = f"scale_d3d11=width={size[0]}:height={size[1]}"
+        else:
+            vf = f"hwdownload,format=bgra,{scale}"
+        return (["-vf", vf] if vf else []) + encoder_args(enc, codec, quality)
+    chain = ",".join(c for c in ("hwdownload,format=bgra" if dda else None, scale) if c)
+    return (["-vf", chain] if chain else []) + encoder_args(enc, codec, quality) + ["-pix_fmt", "yuv420p"]
+
+
+QUALITY = {"light": 28, "normal": 23, "high": 19, "max": 16}     # plus petit = plus net (et plus lourd)
+
+
+def encoder_args(name, codec="h264", quality="normal"):
+    """Réglages façon OBS : qualité constante (CQ / CRF), la taille du fichier suit ce qui se passe à l'écran.
+    H.265 : même qualité pour des fichiers environ deux fois plus légers, lu par Windows 10/11 et les téléphones récents."""
+    q = QUALITY.get(quality, 23)
+    hevc = codec == "hevc"
+    tag = ["-tag:v", "hvc1"] if hevc else []
+    if is_hw(name):
+        preset = "p5" if q <= 19 else "p4"
+        return ["-c:v", "hevc_nvenc" if hevc else "h264_nvenc", "-preset", preset, "-rc", "vbr", "-cq", str(q), "-b:v", "0", *tag]
+    if hevc:
+        return ["-c:v", "libx265", "-preset", "fast", "-crf", str(q + 2), *tag]
+    return ["-c:v", "libx264", "-preset", "veryfast", "-crf", str(q)]
 
 
 def list_mics():
@@ -199,7 +237,8 @@ def find_mic(saved, names):
     return next((n for n in names if _mic_key(n) == key), None)
 
 
-def build_command(ff, enc, fps, cursor, x, y, w, h, path, mic=None, mic_gain=1.0, port=None, sys_gain=1.0, sys_rate=48000, dda=None):
+def build_command(ff, enc, fps, cursor, x, y, w, h, path, mic=None, mic_gain=1.0, port=None, sys_gain=1.0, sys_rate=48000, dda=None,
+                  codec="h264", quality="normal", max_h=0, audio_kbps=160):
     """Ligne de commande ffmpeg : image de l'écran, micro (DirectShow) et son de l'ordinateur (flux local), mixés dans un seul MP4.
     dda = (output_idx, x, y) : capture par duplication du bureau sur cet écran ; None : capture GDI."""
     cmd = [ff, "-hide_banner", "-loglevel", "error", "-y"]
@@ -226,9 +265,9 @@ def build_command(ff, enc, fps, cursor, x, y, w, h, path, mic=None, mic_gain=1.0
             out = "[aout]"
         else:
             out = f"[a{inputs[0][0]}]"
-        cmd += ["-filter_complex", ";".join(parts), "-map", "0:v", "-map", out, "-c:a", "aac", "-b:a", "160k"]
+        cmd += ["-filter_complex", ";".join(parts), "-map", "0:v", "-map", out, "-c:a", "aac", "-b:a", f"{audio_kbps}k"]
     # MP4 fragmenté, une image clé toutes les 2 s : lisible même si l'enregistrement est interrompu brutalement
-    return cmd + [*video_out_args(enc, bool(dda)), "-g", str(fps * 2),
+    return cmd + [*video_out_args(enc, bool(dda), codec, quality, scaled_size(w, h, max_h)), "-g", str(fps * 2),
                   "-movflags", "+frag_keyframe+empty_moov+default_base_moof", "-flush_packets", "1", path]
 
 
@@ -439,9 +478,11 @@ class Recorder(QObject):
         dda = dda_target(x, y, w, h) if detect_dda(enc) else None
         cmd = build_command(ff, enc, self.cfg["fps"], self.cfg["cursor"], x, y, w, h, path, mic=mic, mic_gain=self.cfg["rec_mic_gain"],
                             port=self.loop.port if self.loop else None, sys_gain=1.0,
-                            sys_rate=self.loop.rate if self.loop else 48000, dda=dda)
+                            sys_rate=self.loop.rate if self.loop else 48000, dda=dda, codec=self.cfg["rec_codec"],
+                            quality=self.cfg["rec_quality"], max_h=self.cfg["rec_height"], audio_kbps=self.cfg["rec_audio_kbps"])
         log(f"enregistrement : {w}x{h} en ({x},{y}), {self.cfg['fps']} i/s, {enc}, "
-            f"capture {'ddagrab écran ' + str(dda[0]) if dda else 'gdigrab'}, audio : {self.audio or 'aucun'}")
+            f"capture {'ddagrab écran ' + str(dda[0]) if dda else 'gdigrab'}, {self.cfg['rec_codec']} {self.cfg['rec_quality']} "
+            f"{self.cfg['rec_height'] or 'origine'}, audio : {self.audio or 'aucun'}")
         if self.loop:
             self.loop.mark_start()
         self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=NO_WINDOW)
