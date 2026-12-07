@@ -101,6 +101,21 @@ def mics(refresh=False):
     return _mics["list"]
 
 
+def _mic_key(name):
+    """Nom simplifié : Windows ajoute parfois « 2- » ou « 3- » devant un micro rebranché ou après un redémarrage."""
+    return re.sub(r"\s+", " ", re.sub(r"(^|\()\s*\d+\s*-\s*", r"\1", name)).strip().casefold()
+
+
+def find_mic(saved, names):
+    """Nom actuel du micro choisi : le même nom, ou le même micro renommé par Windows (« 2- … »). None s'il n'est pas là."""
+    if not saved:
+        return None
+    if saved in names:
+        return saved
+    key = _mic_key(saved)
+    return next((n for n in names if _mic_key(n) == key), None)
+
+
 def build_command(ff, enc, fps, cursor, x, y, w, h, path, mic=None, mic_gain=1.0, port=None, sys_gain=1.0, sys_rate=48000):
     """Ligne de commande ffmpeg : image de l'écran, micro (DirectShow) et son de l'ordinateur (flux local), mixés dans un seul MP4."""
     cmd = [ff, "-hide_banner", "-loglevel", "error", "-y", "-f", "gdigrab", "-framerate", str(fps),
@@ -304,11 +319,16 @@ class Recorder(QObject):
         w, h = even(w), even(h)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         enc = detect_encoder()
-        mic = self.cfg["rec_mic"] or None
-        if mic and mic not in mics():
-            log(f"micro « {mic} » introuvable : enregistrement sans micro")
-            self.notice = f"Micro « {mic} » introuvable : enregistré sans micro."
-            mic = None
+        saved = self.cfg["rec_mic"]
+        mic = find_mic(saved, mics())
+        if saved and not mic:                          # liste lue trop tôt (démarrage de Windows) : on la relit avant d'abandonner
+            mic = find_mic(saved, mics(refresh=True))
+        if saved and not mic:
+            log(f"micro « {saved} » introuvable : enregistrement sans micro")
+            self.notice = f"Micro « {saved} » introuvable : enregistré sans micro."
+        elif mic != saved:
+            log(f"micro renommé par Windows : « {saved} » devient « {mic} »")
+            self.cfg.set("rec_mic", mic)
         self.loop = None
         if self.cfg["rec_system"]:
             loop = Loopback(self.cfg["rec_sys_gain"])

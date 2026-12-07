@@ -304,7 +304,8 @@ class RecordPage(QWidget):
 
         self.lay.addWidget(label("Son", "h2"))
         c_audio = Card()
-        self.mic_sel = Select([("Aucun micro", "")], cfg["rec_mic"], 330)
+        # le micro choisi est affiché tout de suite : la vraie liste arrive quelques secondes plus tard (set_mics)
+        self.mic_sel = Select([("Aucun micro", "")] + ([(cfg["rec_mic"], cfg["rec_mic"])] if cfg["rec_mic"] else []), cfg["rec_mic"], 330)
         self.mic_sel.currentIndexChanged.connect(lambda _: self.cfg.set("rec_mic", self.mic_sel.currentData() or ""))
         c_audio.add_row(Row("Micro", "Ta voix pendant l'enregistrement", self.mic_sel, icon="audio"))
         self.mic_gain = Select([("50 %", 0.5), ("100 %", 1.0), ("150 %", 1.5), ("200 %", 2.0)], cfg["rec_mic_gain"], 110)
@@ -336,7 +337,12 @@ class RecordPage(QWidget):
 
     def set_mics(self, names):
         """Liste des micros (lue en arrière-plan) ; le micro choisi reste sélectionnable même s'il est débranché."""
+        from ..recorder import find_mic
         saved = self.cfg["rec_mic"]
+        found = find_mic(saved, names)
+        if found and found != saved:                  # même micro, renommé par Windows : on garde le choix sous son nouveau nom
+            self.cfg.set("rec_mic", found)
+            saved = found
         self.mic_sel.blockSignals(True)
         self.mic_sel.clear()
         self.mic_sel.addItem("Aucun micro", "")

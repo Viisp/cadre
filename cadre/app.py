@@ -2,6 +2,7 @@
 import ctypes
 import sys
 import threading
+import time
 import traceback
 from pathlib import Path
 
@@ -16,7 +17,7 @@ from .history import new_path, save_capture
 from .hotkey import Hotkey, label_for
 from . import sounds
 from .hotkey import refusal_reason
-from .recorder import Recorder, detect_encoder, ffmpeg_path, mics
+from .recorder import Recorder, detect_encoder, ffmpeg_path, find_mic, mics
 from .screens import grab_desktop, screen_list, window_rects
 from .ui.overlay import Overlay
 from .ui.live import bring_to_front, open_live
@@ -384,11 +385,24 @@ def run():
     mic_loader = _Mics()
     mic_loader.ready.connect(win.record.set_mics)
 
-    def load_mics():
-        threading.Thread(target=lambda: mic_loader.ready.emit(mics(refresh=True) if ffmpeg_path() else []), daemon=True).start()
+    def load_mics(retries=0):
+        def work():
+            names = mics(refresh=True) if ffmpeg_path() else []
+            mic_loader.ready.emit(names)
+            # au démarrage de Windows, les micros (surtout virtuels, comme SteelSeries Sonar) arrivent parfois après Cadre :
+            # on relit la liste un peu plus tard tant que le micro choisi n'y est pas
+            for _ in range(retries):
+                if not ffmpeg_path() or not cfg["rec_mic"] or find_mic(cfg["rec_mic"], names):
+                    return
+                time.sleep(10)
+                names = mics(refresh=True)
+                mic_loader.ready.emit(names)
+            if cfg["rec_mic"] and not find_mic(cfg["rec_mic"], names):
+                log(f"micro « {cfg['rec_mic']} » absent ; micros trouvés : {', '.join(names) or 'aucun'}")
+        threading.Thread(target=work, daemon=True).start()
 
-    win.record.refresh_mics.connect(load_mics)
-    load_mics()
+    win.record.refresh_mics.connect(lambda: load_mics())
+    load_mics(retries=6)
 
     refresh_texts()
     registered = register(hotkey, cfg["hotkey_vk"], cfg["hotkey_mods"])
