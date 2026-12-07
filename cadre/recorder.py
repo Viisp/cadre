@@ -172,7 +172,7 @@ def scaled_size(w, h, max_h):
 def video_out_args(enc, dda, codec="h264", quality="normal", size=None):
     """Avec ddagrab, l'image arrive sur la carte graphique : NVENC la prend telle quelle (réduite sur place si besoin) ;
     l'encodage par le processeur doit d'abord la rapatrier."""
-    scale = f"scale={size[0]}:{size[1]}:flags=bicubic" if size else None
+    scale = f"scale={size[0]}:{size[1]}:flags=fast_bilinear" if size else None     # bicubique : 2,3 fois plus de processeur
     if dda and is_hw(enc):
         if not size:
             vf = None
