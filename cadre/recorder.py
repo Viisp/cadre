@@ -1,4 +1,6 @@
-"""Enregistrement vidéo d'une zone de l'écran, avec ffmpeg (capture gdigrab). Encodage par la carte graphique quand c'est possible."""
+"""Enregistrement vidéo d'une zone de l'écran, avec ffmpeg. Encodage par la carte graphique quand c'est possible.
+Capture : « duplication du bureau » (ddagrab, comme OBS) quand la zone tient sur un seul écran : l'image reste sur la carte
+graphique jusqu'à l'encodeur, sans freiner un jeu. Sinon (zone à cheval sur deux écrans), ancienne capture GDI (gdigrab)."""
 import os
 import re
 import shutil
@@ -48,6 +50,7 @@ def _bind_to_app(proc):
         return bool(ok)
     return False
 _encoder = {"name": None}
+_dda = {"ok": None}
 _mics = {"list": None}
 
 
@@ -73,6 +76,86 @@ def detect_encoder(force=False):
     _encoder["name"] = name
     log(f"encodeur vidéo : {name}")
     return name
+
+
+def dxgi_outputs():
+    """Écrans vus par la duplication du bureau, dans l'ordre de ddagrab (output_idx) : [(gauche, haut, droite, bas, rotation)].
+    Lus sur la carte graphique par défaut, celle qu'ouvre ffmpeg. Liste vide si impossible."""
+    import ctypes
+    from ctypes import wintypes
+
+    class GUID(ctypes.Structure):
+        _fields_ = [("a", ctypes.c_uint32), ("b", ctypes.c_uint16), ("c", ctypes.c_uint16), ("d", ctypes.c_ubyte * 8)]
+
+    class Desc(ctypes.Structure):
+        _fields_ = [("name", wintypes.WCHAR * 32), ("rect", wintypes.RECT), ("attached", wintypes.BOOL),
+                    ("rotation", ctypes.c_int), ("monitor", wintypes.HANDLE)]
+
+    def call(obj, index, *args, restype=ctypes.c_long, argtypes=()):
+        fn = ctypes.WINFUNCTYPE(restype, ctypes.c_void_p, *argtypes)(ctypes.cast(obj, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p)))[0][index])
+        return fn(obj, *args)
+
+    out = []
+    try:
+        iid = GUID(0x770AAE78, 0xF26F, 0x4DBA, (ctypes.c_ubyte * 8)(0xA8, 0x29, 0x25, 0x3C, 0x83, 0xD1, 0xB3, 0x87))  # IDXGIFactory1
+        factory = ctypes.c_void_p()
+        if ctypes.windll.dxgi.CreateDXGIFactory1(ctypes.byref(iid), ctypes.byref(factory)) != 0:
+            return []
+        adapter = ctypes.c_void_p()
+        if call(factory, 12, 0, ctypes.byref(adapter), argtypes=(ctypes.c_uint, ctypes.c_void_p)) == 0:   # EnumAdapters1(0)
+            i = 0
+            while True:
+                output = ctypes.c_void_p()
+                if call(adapter, 7, i, ctypes.byref(output), argtypes=(ctypes.c_uint, ctypes.c_void_p)) != 0:  # EnumOutputs
+                    break
+                d = Desc()
+                if call(output, 7, ctypes.byref(d), argtypes=(ctypes.c_void_p,)) == 0:                     # GetDesc
+                    r = d.rect
+                    out.append((r.left, r.top, r.right, r.bottom, d.rotation))
+                call(output, 2, restype=ctypes.c_ulong)                                                     # Release
+                i += 1
+            call(adapter, 2, restype=ctypes.c_ulong)
+        call(factory, 2, restype=ctypes.c_ulong)
+    except (OSError, AttributeError, ValueError):
+        return []
+    return out
+
+
+def dda_target(x, y, w, h, outputs=None):
+    """(output_idx, décalage x, décalage y) si la zone tient entière sur un seul écran non pivoté, sinon None."""
+    for i, (left, top, right, bottom, rot) in enumerate(dxgi_outputs() if outputs is None else outputs):
+        if rot in (0, 1) and left <= x and top <= y and x + w <= right and y + h <= bottom:
+            return i, x - left, y - top
+    return None
+
+
+def detect_dda(enc, force=False):
+    """La duplication du bureau marche-t-elle ici avec cet encodeur (ffmpeg 6+, Windows 8+, carte compatible) ? Testé une fois."""
+    if _dda["ok"] is not None and not force:
+        return _dda["ok"]
+    ff, ok = ffmpeg_path(), False
+    if ff and dxgi_outputs():
+        try:
+            r = subprocess.run([ff, "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "ddagrab=framerate=30:video_size=256x256",
+                                "-frames:v", "5", *video_out_args(enc, True), "-f", "null", "-"],
+                               capture_output=True, timeout=20, creationflags=NO_WINDOW)
+            ok = r.returncode == 0
+            if not ok:
+                log(f"duplication du bureau indisponible : {r.stderr.decode('utf-8', 'replace').strip()[-200:]}")
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    _dda["ok"] = ok
+    log(f"capture : {'duplication du bureau (ddagrab)' if ok else 'GDI (gdigrab)'}")
+    return ok
+
+
+def video_out_args(enc, dda):
+    """Avec ddagrab, l'image arrive sur la carte graphique : NVENC la prend telle quelle ; x264 doit d'abord la rapatrier."""
+    if dda and enc == "h264_nvenc":
+        return encoder_args(enc)
+    if dda:
+        return ["-vf", "hwdownload,format=bgra", *encoder_args(enc), "-pix_fmt", "yuv420p"]
+    return [*encoder_args(enc), "-pix_fmt", "yuv420p"]
 
 
 def encoder_args(name):
@@ -116,10 +199,17 @@ def find_mic(saved, names):
     return next((n for n in names if _mic_key(n) == key), None)
 
 
-def build_command(ff, enc, fps, cursor, x, y, w, h, path, mic=None, mic_gain=1.0, port=None, sys_gain=1.0, sys_rate=48000):
-    """Ligne de commande ffmpeg : image de l'écran, micro (DirectShow) et son de l'ordinateur (flux local), mixés dans un seul MP4."""
-    cmd = [ff, "-hide_banner", "-loglevel", "error", "-y", "-f", "gdigrab", "-framerate", str(fps),
-           "-draw_mouse", "1" if cursor else "0", "-offset_x", str(x), "-offset_y", str(y), "-video_size", f"{w}x{h}", "-i", "desktop"]
+def build_command(ff, enc, fps, cursor, x, y, w, h, path, mic=None, mic_gain=1.0, port=None, sys_gain=1.0, sys_rate=48000, dda=None):
+    """Ligne de commande ffmpeg : image de l'écran, micro (DirectShow) et son de l'ordinateur (flux local), mixés dans un seul MP4.
+    dda = (output_idx, x, y) : capture par duplication du bureau sur cet écran ; None : capture GDI."""
+    cmd = [ff, "-hide_banner", "-loglevel", "error", "-y"]
+    if dda:
+        idx, dx, dy = dda
+        cmd += ["-f", "lavfi", "-thread_queue_size", "64",
+                "-i", f"ddagrab=output_idx={idx}:framerate={fps}:draw_mouse={1 if cursor else 0}:offset_x={dx}:offset_y={dy}:video_size={w}x{h}"]
+    else:
+        cmd += ["-f", "gdigrab", "-thread_queue_size", "64", "-framerate", str(fps), "-draw_mouse", "1" if cursor else "0",
+                "-offset_x", str(x), "-offset_y", str(y), "-video_size", f"{w}x{h}", "-i", "desktop"]
     inputs = []                                          # (indice d'entrée, volume)
     if mic:
         cmd += ["-f", "dshow", "-audio_buffer_size", "50", "-use_wallclock_as_timestamps", "1", "-i", f"audio={mic}"]
@@ -138,7 +228,7 @@ def build_command(ff, enc, fps, cursor, x, y, w, h, path, mic=None, mic_gain=1.0
             out = f"[a{inputs[0][0]}]"
         cmd += ["-filter_complex", ";".join(parts), "-map", "0:v", "-map", out, "-c:a", "aac", "-b:a", "160k"]
     # MP4 fragmenté, une image clé toutes les 2 s : lisible même si l'enregistrement est interrompu brutalement
-    return cmd + [*encoder_args(enc), "-g", str(fps * 2), "-pix_fmt", "yuv420p",
+    return cmd + [*video_out_args(enc, bool(dda)), "-g", str(fps * 2),
                   "-movflags", "+frag_keyframe+empty_moov+default_base_moof", "-flush_packets", "1", path]
 
 
@@ -341,10 +431,12 @@ class Recorder(QObject):
             else:
                 self.loop = loop
         self.audio = " + ".join(t for t, on in (("micro", bool(mic)), ("son", self.loop is not None)) if on)
+        dda = dda_target(x, y, w, h) if detect_dda(enc) else None
         cmd = build_command(ff, enc, self.cfg["fps"], self.cfg["cursor"], x, y, w, h, path, mic=mic, mic_gain=self.cfg["rec_mic_gain"],
                             port=self.loop.port if self.loop else None, sys_gain=1.0,
-                            sys_rate=self.loop.rate if self.loop else 48000)
-        log(f"enregistrement : {w}x{h} en ({x},{y}), {self.cfg['fps']} i/s, {enc}, audio : {self.audio or 'aucun'}")
+                            sys_rate=self.loop.rate if self.loop else 48000, dda=dda)
+        log(f"enregistrement : {w}x{h} en ({x},{y}), {self.cfg['fps']} i/s, {enc}, "
+            f"capture {'ddagrab écran ' + str(dda[0]) if dda else 'gdigrab'}, audio : {self.audio or 'aucun'}")
         if self.loop:
             self.loop.mark_start()
         self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=NO_WINDOW)

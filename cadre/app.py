@@ -17,7 +17,7 @@ from .history import new_path, save_capture
 from .hotkey import Hotkey, label_for
 from . import sounds
 from .hotkey import refusal_reason
-from .recorder import Recorder, detect_encoder, ffmpeg_path, find_mic, mics
+from .recorder import Recorder, detect_dda, detect_encoder, ffmpeg_path, find_mic, mics
 from .screens import grab_desktop, screen_list, window_rects
 from .ui.overlay import Overlay
 from .ui.live import bring_to_front, open_live
@@ -208,7 +208,7 @@ def run():
             rec_ui["frame"] = RecordFrame(rect)
             rec_ui["frame"].show()
             exclude_from_capture(rec_ui["frame"])
-        bar = RecordBar(recorder.elapsed)
+        bar = RecordBar(recorder.elapsed, cfg["rec_hint"])
         bar.set_info(recorder.audio)
         if recorder.notice:
             tray.showMessage("Enregistrement", recorder.notice, QSystemTrayIcon.Warning, 5000)
@@ -252,12 +252,12 @@ def run():
 
     def close_rec_ui():
         close_live()
-        for key in ("frame", "bar"):
-            w = rec_ui[key]
-            if w is not None:
-                w.hide()
-                w.deleteLater()
-            rec_ui[key] = None
+        if rec_ui["frame"] is not None:
+            rec_ui["frame"].hide()
+            rec_ui["frame"].deleteLater()
+        if rec_ui["bar"] is not None:
+            rec_ui["bar"].dispose()                      # la barre et son témoin (point rouge ou liseré)
+        rec_ui["frame"] = rec_ui["bar"] = None
         rec_act.setText(f"Enregistrer l'écran  ({rec_hotkey_text()})")
         tray.setToolTip("Cadre")
         if state["rec_restore"]:
@@ -380,7 +380,12 @@ def run():
     # l'encodeur (carte NVIDIA ou processeur) est détecté en arrière-plan : le démarrage reste instantané
     enc = _Encoder()
     enc.ready.connect(win.settings.set_encoder)
-    threading.Thread(target=lambda: enc.ready.emit(detect_encoder() if ffmpeg_path() else None), daemon=True).start()
+    def detect():
+        name = detect_encoder() if ffmpeg_path() else None
+        enc.ready.emit(name)
+        if name:
+            detect_dda(name)                             # testé d'avance : le premier enregistrement démarre sans attendre
+    threading.Thread(target=detect, daemon=True).start()
 
     mic_loader = _Mics()
     mic_loader.ready.connect(win.record.set_mics)
