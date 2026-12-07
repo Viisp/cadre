@@ -19,7 +19,7 @@ from .hotkey import refusal_reason
 from .recorder import Recorder, detect_encoder, ffmpeg_path, mics
 from .screens import grab_desktop, screen_list, window_rects
 from .ui.overlay import Overlay
-from .ui.live import open_live
+from .ui.live import bring_to_front, open_live
 from .ui.record import RecordBar, RecordFrame, exclude_from_capture
 from .ui.theme import QSS
 from .ui.window import MainWindow
@@ -229,6 +229,8 @@ def run():
         elif recorder.active and rec_ui["region"] is not None:
             rec_ui["live"] = open_live(rec_ui["region"], cfg)
             rec_ui["live"][1].closed.connect(toggle_annotation)
+            # la barre « Arrêter / Annoter » doit rester cliquable au-dessus du calque, elle aussi
+            rec_ui["live"][0].touched.connect(lambda: bring_to_front(rec_ui["bar"], rec_ui["live"] and rec_ui["live"][1]))
             if rec_ui["bar"]:
                 rec_ui["bar"].set_annotating(True)
 

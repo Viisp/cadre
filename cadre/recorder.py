@@ -12,6 +12,41 @@ from PySide6.QtCore import QObject, QTimer, Signal
 from .config import ROOT, log
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+_job = {"handle": None}
+
+
+def _bind_to_app(proc):
+    """Lie ffmpeg à Cadre (objet tâche Windows « tuer à la fermeture ») : si Cadre disparaît, ffmpeg s'arrête au lieu de filmer
+    seul indéfiniment. Le MP4 fragmenté reste lisible jusqu'à la dernière seconde écrite."""
+    import ctypes
+    from ctypes import wintypes
+
+    k = ctypes.windll.kernel32
+    k.CreateJobObjectW.restype = wintypes.HANDLE
+    k.OpenProcess.restype = wintypes.HANDLE
+    k.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+    k.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+    k.CloseHandle.argtypes = [wintypes.HANDLE]
+    if _job["handle"] is None:
+        class Limits(ctypes.Structure):
+            _fields_ = [("a", ctypes.c_int64), ("b", ctypes.c_int64), ("flags", wintypes.DWORD), ("c", ctypes.c_size_t),
+                        ("d", ctypes.c_size_t), ("e", wintypes.DWORD), ("f", ctypes.c_size_t), ("g", wintypes.DWORD),
+                        ("h", wintypes.DWORD)]
+
+        class Extended(ctypes.Structure):
+            _fields_ = [("basic", Limits), ("io", ctypes.c_uint64 * 6), ("p", ctypes.c_size_t * 4)]
+
+        job = k.CreateJobObjectW(None, None)
+        info = Extended()
+        info.basic.flags = 0x2000                         # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        k.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info))
+        _job["handle"] = job                             # jamais fermé : Windows le ferme quand Cadre s'arrête
+    h = k.OpenProcess(0x0100 | 0x0001, False, proc.pid)  # SET_QUOTA | TERMINATE
+    if h:
+        ok = k.AssignProcessToJobObject(_job["handle"], h)
+        k.CloseHandle(h)
+        return bool(ok)
+    return False
 _encoder = {"name": None}
 _mics = {"list": None}
 
@@ -87,7 +122,9 @@ def build_command(ff, enc, fps, cursor, x, y, w, h, path, mic=None, mic_gain=1.0
         else:
             out = f"[a{inputs[0][0]}]"
         cmd += ["-filter_complex", ";".join(parts), "-map", "0:v", "-map", out, "-c:a", "aac", "-b:a", "160k"]
-    return cmd + [*encoder_args(enc), "-pix_fmt", "yuv420p", path]
+    # MP4 fragmenté, une image clé toutes les 2 s : lisible même si l'enregistrement est interrompu brutalement
+    return cmd + [*encoder_args(enc), "-g", str(fps * 2), "-pix_fmt", "yuv420p",
+                  "-movflags", "+frag_keyframe+empty_moov+default_base_moof", "-flush_packets", "1", path]
 
 
 def free_port():
@@ -291,6 +328,8 @@ class Recorder(QObject):
         if self.loop:
             self.loop.mark_start()
         self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=NO_WINDOW)
+        if not _bind_to_app(self.proc):
+            log("ffmpeg n'a pas pu être lié à Cadre (objet tâche)")
         self.path, self.t0, self.active = path, time.time(), True
         self._stderr = []
         threading.Thread(target=lambda: self._stderr.append(self.proc.stderr.read()), daemon=True).start()

@@ -4,7 +4,7 @@ import ctypes
 import time
 from ctypes import wintypes
 
-from PySide6.QtCore import QPointF, QRect, QRectF, QSize, QTimer, Qt, QVariantAnimation, Signal
+from PySide6.QtCore import QEvent, QPointF, QRect, QRectF, QSize, QTimer, Qt, QVariantAnimation, Signal
 from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPen
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QPushButton, QWidget
 
@@ -22,9 +22,19 @@ _user32.GetWindowLongPtrW.restype = ctypes.c_ssize_t
 _user32.SetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t]
 _user32.SetWindowLongPtrW.restype = ctypes.c_ssize_t
 GWL_EXSTYLE, WS_EX_TRANSPARENT, WS_EX_LAYERED = -20, 0x20, 0x80000
+_user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT]
+HWND_TOPMOST, SWP_KEEP = wintypes.HWND(-1), 0x1 | 0x2 | 0x10           # NOSIZE | NOMOVE | NOACTIVATE
 
 FADE_AFTER, FADE_TIME = 3.0, 1.0        # un trait « qui s'efface » reste 3 s puis disparaît en 1 s
 ZOOM_MIN, ZOOM_MAX = 1.5, 6.0
+
+
+def bring_to_front(*widgets):
+    """Remet des fenêtres au premier plan sans les activer. Un clic sur le calque le fait passer devant ses barres :
+    sans ça, elles restent visibles au travers mais ne reçoivent plus aucun clic."""
+    for w in widgets:
+        if w is not None and w.isVisible():
+            _user32.SetWindowPos(int(w.winId()), HWND_TOPMOST, 0, 0, 0, 0, SWP_KEEP)
 
 
 def set_click_through(widget, on):
@@ -37,6 +47,8 @@ def set_click_through(widget, on):
 
 class LiveCanvas(QWidget):
     zoom_changed = Signal(bool)
+    touched = Signal()                 # le calque vient de passer au premier plan : remettre les barres devant
+    exit_requested = Signal()          # Échap hors du zoom : quitter l'annotation
     TOOLS = ("pen", "highlight", "arrow", "rect", "ellipse", "text", "step")
 
     def __init__(self, region, cfg):
@@ -177,6 +189,7 @@ class LiveCanvas(QWidget):
 
     # ---------- souris ----------
     def mousePressEvent(self, e):
+        QTimer.singleShot(0, self.touched.emit)
         pos = e.position()
         if e.button() == Qt.RightButton:
             self.toggle_zoom(False)
@@ -224,6 +237,11 @@ class LiveCanvas(QWidget):
             elif it.kind == "arrow":
                 b = QPointF(b.x(), a.y()) if abs(dx) >= abs(dy) else QPointF(a.x(), b.y())
         it.pts = [a, b]
+
+    def changeEvent(self, e):
+        if e.type() == QEvent.ActivationChange and self.isActiveWindow():
+            QTimer.singleShot(0, self.touched.emit)
+        super().changeEvent(e)
 
     def mouseReleaseEvent(self, e):
         it, self.cur, self.drawing = self.cur, None, False
@@ -289,7 +307,10 @@ class LiveCanvas(QWidget):
     def keyPressEvent(self, e):
         ctrl = bool(e.modifiers() & Qt.ControlModifier)
         if e.key() == Qt.Key_Escape:
-            self.toggle_zoom(False)
+            if self.zooming:
+                self.toggle_zoom(False)
+            elif self.edit is None:
+                self.exit_requested.emit()
         elif ctrl and e.key() == Qt.Key_Z:
             self.undo()
         elif e.key() == Qt.Key_Delete:
@@ -419,6 +440,8 @@ def open_live(region, cfg):
     bar.undo.connect(canvas.undo)
     bar.clear.connect(canvas.clear)
     canvas.zoom_changed.connect(lambda on: (bar.zoom_btn.blockSignals(True), bar.zoom_btn.setChecked(on), bar.zoom_btn.blockSignals(False)))
+    canvas.touched.connect(lambda: bring_to_front(bar))
+    canvas.exit_requested.connect(bar.closed.emit)
     canvas.present()
     bar.show()
     exclude_from_capture(bar)
