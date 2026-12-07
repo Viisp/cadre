@@ -1,6 +1,6 @@
 """Icône « verre » : la tuile vient d'une génération Higgsfield (gpt_image_2_6, déc. 2026), enregistrée dans
 assets/logo-verre-source.png. On repère la tuile orange sur le fond sombre, on la recadre, puis on rend
-transparents les coins avec une forme arrondie (même marge et même arrondi que les anciennes icônes).
+transparents les coins avec une forme arrondie (le contour suit la forme de la tuile générée).
 Écrit le logo PNG (1024 px) et l'icône Windows (16 à 256 px)."""
 from pathlib import Path
 
@@ -29,16 +29,18 @@ def main():
     x0, y0, x1, y1 = tile_box(src)
     side = max(x1 - x0, y1 - y0)
     cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
-    inset = side * 0.012                                     # on rogne un peu le bord sombre de la tuile
+    inset = -side * 0.04                                     # un peu de marge : le masque suit la tuile
     box = (cx - side / 2 + inset, cy - side / 2 + inset, cx + side / 2 - inset, cy + side / 2 - inset)
     margin = int(N * 0.04)
     inner = N - 2 * margin
     tile = src.resize((inner, inner), Image.LANCZOS, box=box)
 
-    k = 4                                                    # masque dessiné en grand puis réduit : bords lisses
-    mask = Image.new("L", (inner * k, inner * k), 0)
-    ImageDraw.Draw(mask).rounded_rectangle([0, 0, inner * k - 1, inner * k - 1], radius=int(N * 0.215 * k), fill=255)
-    mask = mask.resize((inner, inner), Image.LANCZOS)
+    # masque tiré de la tuile elle-même : le fond est presque noir, la tuile orange. On garde ce qui est
+    # nettement rouge, on rogne 3 px pour enlever le liseré sombre du bord, puis on adoucit le contour.
+    red = np.asarray(tile).astype(np.float32)[..., 0]
+    alpha = np.clip((red - 120.0) / 50.0, 0.0, 1.0)
+    mask = Image.fromarray((alpha * 255).astype(np.uint8), "L")
+    mask = mask.filter(ImageFilter.MinFilter(7)).filter(ImageFilter.GaussianBlur(1.2))
 
     out = Image.new("RGBA", (N, N), (0, 0, 0, 0))
     piece = tile.convert("RGBA")
