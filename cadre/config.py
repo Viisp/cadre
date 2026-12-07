@@ -32,8 +32,8 @@ DEFAULTS = {
     "rec_sys_gain": 1.0,
     "rec_sounds": True,         # petits sons au début et à la fin de l'enregistrement
     "fps": 30,                  # images par seconde de l'enregistrement vidéo
-    "cursor": True,
-    "rec_hint": "dot",          # barre rangée pendant l'enregistrement : dot (point rouge) | line (liseré) | off (barre toujours là)             # montrer le curseur dans la vidéo
+    "cursor": True,             # montrer le curseur dans la vidéo
+    "rec_hint": "dot",          # barre rangée pendant l'enregistrement : dot (point rouge) | line (liseré) | off (barre toujours là)
     "tray_hint_shown": False,
 }
 
