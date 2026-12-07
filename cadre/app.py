@@ -11,8 +11,8 @@ from PySide6.QtGui import QAction, QFont, QGuiApplication, QIcon, QImage
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QSystemTrayIcon
 
-from . import system
-from .config import ASSETS, ROOT, Config, log
+from . import autoupdate, system
+from .config import ASSETS, DATA, ROOT, Config, log
 from .history import new_path, save_capture
 from .hotkey import Hotkey, label_for
 from . import sounds
@@ -24,6 +24,7 @@ from .ui.live import bring_to_front, open_live
 from .ui.record import RecordBar, RecordFrame, exclude_from_capture
 from .ui.theme import QSS
 from .ui.window import MainWindow
+from .version import VERSION
 
 SERVER_NAME = "Cadre-single-instance"
 REC_HOTKEY_ID = 0xCAD2
@@ -419,6 +420,17 @@ def run():
     log(f"raccourci vidéo {rec_hotkey_text()} : {'enregistré' if rec_registered else 'REFUSÉ (déjà utilisé ?)'}")
     if not rec_registered:
         win.settings.rec_hotkey_result(False, rec_hotkey_text())
+    # mise à jour de Cadre : jamais pendant un film, une capture ou une annotation (autre fenêtre ouverte)
+    def busy():
+        return recorder.active or state["overlay"] is not None or any(
+            w.isVisible() and w is not win for w in QApplication.topLevelWidgets() if w.isWindow() and not isinstance(w, QMenu))
+
+    upd = autoupdate.Updater(
+        "Cadre", "cadre", VERSION, auto=lambda: cfg["auto_update"], quit_app=quit_app, data_dir=DATA, busy=busy,
+        relaunch_args=lambda: "" if win.isVisible() else "--hidden", parent_window=lambda: win if win.isVisible() else None,
+        log=log)
+    upd.start()
+
     if "--hidden" not in sys.argv:
         show_window()
     code = app.exec()

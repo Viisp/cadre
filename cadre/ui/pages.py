@@ -13,6 +13,7 @@ from . import icons
 from .glass import GlassButton
 from .theme import C
 from .widgets import Card, Elided, Row, Segmented, Select, Toggle, button, label
+from ..version import VERSION
 
 CARD_W, THUMB_W, THUMB_H, GAP = 232, 208, 128, 14
 PAGE = 48          # captures construites par paquet
@@ -478,6 +479,10 @@ class SettingsPage(QWidget):
         self.boot = Toggle(system.autostart_enabled())
         self.boot.toggled.connect(self.autostart_changed.emit)
         card3.add_row(Row("Lancer avec Windows", "Cadre démarre réduit près de l'horloge", self.boot))
+        upd = Toggle(cfg["auto_update"])
+        upd.toggled.connect(lambda v: cfg.set("auto_update", v))
+        card3.add_row(Row("Mettre à jour automatiquement",
+                          f"Activé : s'installe tout seul. Désactivé : Cadre demande d'abord. Version {VERSION}", upd))
         self.lay.addWidget(card3)
         self.lay.addStretch()
 

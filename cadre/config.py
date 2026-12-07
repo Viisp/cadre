@@ -39,6 +39,7 @@ DEFAULTS = {
     "cursor": True,             # montrer le curseur dans la vidéo
     "rec_hint": "dot",          # barre rangée pendant l'enregistrement : dot (point rouge) | line (liseré) | off (barre toujours là)
     "tray_hint_shown": False,
+    "auto_update": False,       # mise à jour de Cadre : False = demander « Mettre à jour ? », True = toute seule
 }
 
 

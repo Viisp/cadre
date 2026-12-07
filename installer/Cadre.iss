@@ -35,3 +35,12 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\Cadre.exe"; Tasks: desktopico
 
 [Run]
 Filename: "{app}\Cadre.exe"; Description: "Lancer Cadre"; Flags: nowait postinstall skipifsilent
+; mise à jour automatique (autoupdate.py) : l'installeur discret rouvre l'app une fois fini
+Filename: "{app}\Cadre.exe"; Parameters: "{param:relaunch|}"; Flags: nowait; Check: IsUpdate
+
+[Code]
+// /update=1 : installation lancée par l'app elle-même (mise à jour automatique)
+function IsUpdate: Boolean;
+begin
+  Result := ExpandConstant('{param:update|0}') = '1';
+end;
