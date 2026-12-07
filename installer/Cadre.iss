@@ -7,7 +7,7 @@ AppId={{3C9A5E21-7B4D-4F68-A1E2-9D0B6C8F5A37}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppPublisher=Viisp
-DefaultDirName={autopf}\{#AppName}
+DefaultDirName={code:DefaultDir}
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -39,6 +39,15 @@ Filename: "{app}\Cadre.exe"; Description: "Lancer Cadre"; Flags: nowait postinst
 Filename: "{app}\Cadre.exe"; Parameters: "{param:relaunch|}"; Flags: nowait; Check: IsUpdate
 
 [Code]
+// installer sur D (D:\Apps\<app>) quand ce disque existe, pour ne pas remplir C
+function DefaultDir(Param: String): String;
+begin
+  if DirExists('D:\') then
+    Result := 'D:\Apps\{#AppName}'
+  else
+    Result := ExpandConstant('{autopf}\{#AppName}');
+end;
+
 // /update=1 : installation lancée par l'app elle-même (mise à jour automatique)
 function IsUpdate: Boolean;
 begin

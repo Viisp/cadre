@@ -8,16 +8,19 @@ from pathlib import Path
 ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))  # _MEIPASS : version installée
 ASSETS = ROOT / "assets"
 DATA = Path(os.environ.get("APPDATA", Path.home())) / "Cadre"
+OLD_FOLDER = str(Path.home() / "Pictures" / "Cadre")
+# captures et vidéos sur D quand ce disque existe, pour ne pas remplir C
+FOLDER = "D:\\Cadre" if os.path.isdir("D:\\") else OLD_FOLDER
 THUMBS = DATA / "thumbs"
 
 DEFAULTS = {
     "hotkey_vk": 0x2D,          # Insert
     "hotkey_mods": 0,
     "hotkey_label": "Insert",
-    "folder": str(Path.home() / "Pictures" / "Cadre"),
+    "folder": FOLDER,
     "format": "png",            # png | jpg
     "autosave": False,          # Ctrl+C copie seulement ; mettre True pour ranger aussi chaque copie dans l'historique
-    "config_version": 2,
+    "config_version": 3,
     "color": "#f2542d",
     "width": 4,
     "rec_hotkey_vk": 0x2D,      # Maj + Insert : enregistrer l'écran
@@ -54,6 +57,10 @@ class Config:
         if saved.get("config_version", 1) < 2:         # version 1 : Ctrl+C enregistrait aussi l'image ; ce n'est plus voulu
             self.data["autosave"] = False
             self.data["config_version"] = 2
+        if self.data["config_version"] < 3:            # version 2 : dossier par défaut sur C (Images\Cadre) ; s'il n'a pas été changé, passer sur D
+            if self.data["folder"] == OLD_FOLDER:
+                self.data["folder"] = FOLDER
+            self.data["config_version"] = 3
 
     def __getitem__(self, key):
         return self.data[key]

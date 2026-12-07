@@ -5,6 +5,11 @@ param([string]$Ffmpeg = "")
 $ErrorActionPreference = "Stop"
 $root = $PSScriptRoot
 Set-Location $root
+# caches de build (pip, PyInstaller, fichiers temporaires) sur le disque du dépôt (D chez Tom), pas sur C
+$cache = Join-Path (Split-Path $root -Qualifier) "\Cache"
+$env:PIP_CACHE_DIR = "$cache\pip"; $env:PYINSTALLER_CONFIG_DIR = "$cache\pyinstaller"
+$env:TEMP = $env:TMP = "$cache\temp"
+New-Item -ItemType Directory -Force $env:TEMP | Out-Null
 $py = "$root\.venv\Scripts\python.exe"
 
 if (-not $Ffmpeg) {
