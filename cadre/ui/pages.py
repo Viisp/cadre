@@ -143,7 +143,7 @@ class HistoryPage(QWidget):
 
     def set_hotkey_text(self, text):
         self.hotkey_text = text
-        self.cap_btn.setText(f"Capturer  ({text})")
+        self.cap_btn.setToolTip(f"Raccourci : {text}")         # le bouton reste « Capturer », le raccourci est au survol
 
     def showEvent(self, e):
         super().showEvent(e)
