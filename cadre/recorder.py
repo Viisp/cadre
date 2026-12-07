@@ -66,7 +66,7 @@ def mics(refresh=False):
     return _mics["list"]
 
 
-def build_command(ff, enc, fps, cursor, x, y, w, h, path, mic=None, mic_gain=1.0, port=None, sys_gain=1.0):
+def build_command(ff, enc, fps, cursor, x, y, w, h, path, mic=None, mic_gain=1.0, port=None, sys_gain=1.0, sys_rate=48000):
     """Ligne de commande ffmpeg : image de l'écran, micro (DirectShow) et son de l'ordinateur (flux local), mixés dans un seul MP4."""
     cmd = [ff, "-hide_banner", "-loglevel", "error", "-y", "-f", "gdigrab", "-framerate", str(fps),
            "-draw_mouse", "1" if cursor else "0", "-offset_x", str(x), "-offset_y", str(y), "-video_size", f"{w}x{h}", "-i", "desktop"]
@@ -75,7 +75,8 @@ def build_command(ff, enc, fps, cursor, x, y, w, h, path, mic=None, mic_gain=1.0
         cmd += ["-f", "dshow", "-audio_buffer_size", "50", "-use_wallclock_as_timestamps", "1", "-i", f"audio={mic}"]
         inputs.append((len(inputs) + 1, mic_gain))
     if port:
-        cmd += ["-f", "s16le", "-ar", "48000", "-ac", "2", "-use_wallclock_as_timestamps", "1", "-i", f"tcp://127.0.0.1:{port}?listen=1"]
+        # flux continu (les silences sont comblés à la source) : l'horodatage suit le nombre d'échantillons
+        cmd += ["-f", "s16le", "-ar", str(sys_rate), "-ac", "2", "-i", f"tcp://127.0.0.1:{port}?listen=1"]
         inputs.append((len(inputs) + 1, sys_gain))
     if inputs:
         # horodatage par l'horloge : micro et son de l'ordinateur restent calés sur l'image ; les trous sont comblés par du silence
@@ -96,7 +97,11 @@ def free_port():
 
 
 class Loopback(threading.Thread):
-    """Capture le son de l'ordinateur (WASAPI loopback : ce que tu entends) et l'envoie à ffmpeg par une connexion locale."""
+    """Son de l'ordinateur (WASAPI loopback, comme OBS) envoyé à ffmpeg par une connexion locale.
+    Le périphérique est lu dans son propre format (souvent 48 ou 96 kHz, 2 à 8 canaux), ramené en stéréo. Windows n'envoie rien
+    quand rien ne joue : le flux est alors complété par du silence, calé sur l'horloge, pour que le son reste continu et synchrone."""
+
+    BEHIND = 0.12                                      # retard toléré avant de combler par du silence (s)
 
     def __init__(self, gain=1.0):
         super().__init__(daemon=True)
@@ -104,29 +109,82 @@ class Loopback(threading.Thread):
         self.ready, self.error = threading.Event(), None
         self.halt = threading.Event()
         self.sock = None
+        self.rate = 48000
+        self.channels = 2
+        self.chunks = []
+        self.lock = threading.Lock()
+        self.t0 = None
+
+    def mark_start(self):
+        """Appelé juste avant de lancer ffmpeg : le son compte à partir d'ici (ffmpeg met un moment à ouvrir sa connexion)."""
+        with self.lock:
+            self.chunks.clear()
+            self.t0 = time.perf_counter()
+
+    def open(self):
+        """Ouvre le périphérique (dans le thread appelant) : lève une exception s'il est indisponible."""
+        import pyaudiowpatch as pa
+
+        self.pa = pa.PyAudio()
+        dev = self.pa.get_default_wasapi_loopback()
+        self.rate, self.channels = int(dev["defaultSampleRate"]), max(1, int(dev["maxInputChannels"]))
+        self.stream = self.pa.open(format=pa.paFloat32, channels=self.channels, rate=self.rate, input=True,
+                                   input_device_index=dev["index"], frames_per_buffer=int(self.rate * 0.02),
+                                   stream_callback=self._on_audio)
+        log(f"son de l'ordinateur : {dev['name']} {self.rate} Hz {self.channels} canaux")
+
+    def _on_audio(self, data, frames, _info, _status):
+        with self.lock:
+            self.chunks.append(data)
+        return (None, 0)                                 # paContinue
+
+    def _stereo(self, raw):
+        import numpy as np
+
+        x = np.frombuffer(raw, dtype=np.float32).reshape(-1, self.channels)
+        if self.channels == 1:
+            st = np.repeat(x, 2, axis=1)
+        else:
+            st = x[:, :2].copy()
+            if self.channels >= 3:                       # centre (dialogues)
+                st += 0.707 * x[:, 2:3]
+            if self.channels >= 6:                       # arrière / côtés : 5.1 et 7.1
+                for left, right in ((4, 5), (6, 7)):
+                    if right < self.channels:
+                        st[:, 0] += 0.5 * x[:, left]
+                        st[:, 1] += 0.5 * x[:, right]
+        return (np.clip(st * self.gain, -1.0, 1.0) * 32767).astype("<i2").tobytes()
 
     def run(self):
         try:
-            import numpy as np
-            import soundcard as sc
-
-            speaker = sc.default_speaker()
-            source = sc.get_microphone(speaker.name, include_loopback=True)
-            with source.recorder(samplerate=48000, channels=2, blocksize=1024) as rec:
-                self.ready.set()                         # le périphérique s'est ouvert : ffmpeg peut démarrer
-                for _ in range(100):                     # ffmpeg ouvre sa porte en quelques centaines de ms
-                    if self.halt.is_set():
-                        return
-                    try:
-                        self.sock = socket.create_connection(("127.0.0.1", self.port), timeout=0.3)
-                        break
-                    except OSError:
-                        time.sleep(0.1)
-                if self.sock is None:
-                    raise OSError("ffmpeg n'écoute pas")
-                while not self.halt.is_set():
-                    data = rec.record(numframes=1024)
-                    self.sock.sendall((np.clip(data * self.gain, -1.0, 1.0) * 32767).astype("<i2").tobytes())
+            self.open()
+            self.ready.set()                             # ffmpeg peut démarrer avec le bon format
+            for _ in range(100):                         # ffmpeg ouvre sa porte en quelques centaines de ms
+                if self.halt.is_set():
+                    return
+                try:
+                    self.sock = socket.create_connection(("127.0.0.1", self.port), timeout=0.3)
+                    break
+                except OSError:
+                    time.sleep(0.1)
+            if self.sock is None:
+                raise OSError("ffmpeg n'écoute pas")
+            if self.t0 is None:
+                self.mark_start()
+            t0, sent = self.t0, 0
+            while not self.halt.is_set():
+                time.sleep(0.02)
+                with self.lock:
+                    chunks, self.chunks = self.chunks, []
+                for raw in chunks:
+                    out = self._stereo(raw)
+                    self.sock.sendall(out)
+                    sent += len(out) // 4
+                due = int((time.perf_counter() - t0) * self.rate)
+                if due - sent > self.BEHIND * self.rate:     # rien ne joue : silence jusqu'à l'heure, moins une marge
+                    gap = due - sent - int(0.04 * self.rate)
+                    self.sock.sendall(bytes(gap * 4))
+                    sent += gap
         except Exception as e:                           # ffmpeg qui se ferme, périphérique retiré…
             if not self.halt.is_set():
                 self.error = str(e) or type(e).__name__
@@ -134,6 +192,12 @@ class Loopback(threading.Thread):
         finally:
             self.ready.set()
             self.close()
+            try:
+                self.stream.stop_stream()
+                self.stream.close()
+                self.pa.terminate()
+            except Exception:
+                pass
 
     def close(self):
         self.halt.set()
@@ -221,8 +285,11 @@ class Recorder(QObject):
                 self.loop = loop
         self.audio = " + ".join(t for t, on in (("micro", bool(mic)), ("son", self.loop is not None)) if on)
         cmd = build_command(ff, enc, self.cfg["fps"], self.cfg["cursor"], x, y, w, h, path, mic=mic, mic_gain=self.cfg["rec_mic_gain"],
-                            port=self.loop.port if self.loop else None, sys_gain=self.cfg["rec_sys_gain"])
+                            port=self.loop.port if self.loop else None, sys_gain=1.0,
+                            sys_rate=self.loop.rate if self.loop else 48000)
         log(f"enregistrement : {w}x{h} en ({x},{y}), {self.cfg['fps']} i/s, {enc}, audio : {self.audio or 'aucun'}")
+        if self.loop:
+            self.loop.mark_start()
         self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=NO_WINDOW)
         self.path, self.t0, self.active = path, time.time(), True
         self._stderr = []

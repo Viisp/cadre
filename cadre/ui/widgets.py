@@ -5,6 +5,7 @@ from PySide6.QtWidgets import (QAbstractButton, QComboBox, QFrame, QHBoxLayout, 
                                QPushButton, QSizePolicy, QVBoxLayout, QWidget)
 
 from . import icons
+from .glass import GlassButton
 from .theme import C
 
 
@@ -17,7 +18,7 @@ def label(text, name="", wrap=False):
 
 
 def button(text, kind="secondary", compact=False, icon=None):
-    b = QPushButton(text)
+    b = GlassButton(text, kind) if kind in ("primary", "secondary") and text else QPushButton(text)
     b.setObjectName(kind)
     b.setCursor(Qt.PointingHandCursor)
     if compact:

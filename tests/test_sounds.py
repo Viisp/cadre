@@ -43,17 +43,17 @@ check("play('start') : joue le bon fichier, sans bloquer", sounds.play("start") 
 check("play d'un son absent : renvoie False", not sounds.play("inexistant"))
 winsound.PlaySound = real
 
-check("F12 seule : expliquée (réservée par Windows)", "réservée par Windows" in refusal_reason(0x7B, 0) and "Ctrl + F12" in refusal_reason(0x7B, 0))
-check("Maj + F12 : même explication", "réservée par Windows" in refusal_reason(0x7B, MOD_SHIFT))
-check("Ctrl + F12 : pas d'explication « réservée »", "réservée" not in refusal_reason(0x7B, MOD_CONTROL), refusal_reason(0x7B, MOD_CONTROL))
+check("F12 seule : message clair si le hook échouait", "F12" in refusal_reason(0x7B, 0) and "Ctrl + F12" in refusal_reason(0x7B, 0))
+check("Maj + F12 : même message", "F12" in refusal_reason(0x7B, MOD_SHIFT) and "déjà utilisé" not in refusal_reason(0x7B, MOD_SHIFT))
+check("Ctrl + F12 : message de conflit", "déjà utilisé" in refusal_reason(0x7B, MOD_CONTROL), refusal_reason(0x7B, MOD_CONTROL))
 check("autre touche refusée : message de conflit", "déjà utilisé" in refusal_reason(0x77, 0))
 
 cfg = Config()
 page = SettingsPage(cfg)
 page.hotkey_result(False, "F12", refusal_reason(0x7B, 0))
-check("réglages : le message F12 s'affiche et l'ancien raccourci est conservé", "débogueur" in page.hk_row.desc.text() and "conservé" in page.hk_row.desc.text())
+check("réglages : le message F12 s'affiche et l'ancien raccourci est conservé", "F12" in page.hk_row.desc.text() and "conservé" in page.hk_row.desc.text())
 page.rec_hotkey_result(False, "F12", refusal_reason(0x7B, 0))
-check("réglages vidéo : même message", "débogueur" in page.rec_hk_row.desc.text())
+check("réglages vidéo : même message", "F12" in page.rec_hk_row.desc.text())
 check("sons activés par défaut, son de l'ordinateur désactivé", cfg["rec_sounds"] is True and cfg["rec_system"] is False)
 
 failed = results.count(False)

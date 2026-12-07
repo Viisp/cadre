@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (QFileDialog, QFrame, QGridLayout, QHBoxLayout, QL
 from .. import system
 from ..history import ThumbJob, is_video, list_entries, new_signals
 from . import icons
+from .glass import GlassButton
 from .theme import C
 from .widgets import Card, Elided, Row, Segmented, Select, Toggle, button, label
 
@@ -35,15 +36,12 @@ def page(title, desc, action=None):
     outer = QVBoxLayout(w)
     outer.setContentsMargins(40, 36, 40, 0)
     outer.setSpacing(4)
-    head = QHBoxLayout()
-    texts = QVBoxLayout()
-    texts.setSpacing(4)
-    texts.addWidget(label(title, "h1"))
-    texts.addWidget(label(desc, "muted", wrap=True))
-    head.addLayout(texts, 1)
+    head = QHBoxLayout()                    # titre et bouton d'action centrés sur la même ligne
+    head.addWidget(label(title, "h1"), 1, Qt.AlignVCenter)
     if action is not None:
-        head.addWidget(action, 0, Qt.AlignTop)
+        head.addWidget(action, 0, Qt.AlignVCenter)
     outer.addLayout(head)
+    outer.addWidget(label(desc, "muted", wrap=True))
     outer.addSpacing(20)
     scroll = QScrollArea()
     scroll.setWidgetResizable(True)
@@ -51,9 +49,13 @@ def page(title, desc, action=None):
     scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
     inner = QWidget()
     lay = QVBoxLayout(inner)
-    lay.setContentsMargins(0, 0, 10, 32)
+    lay.setContentsMargins(0, 0, 20, 32)
     lay.setSpacing(12)
     scroll.setWidget(inner)
+    head.setContentsMargins(0, 0, 20, 0)
+    # cartes et bouton d'action finissent au même bord, que la barre de défilement soit là ou non
+    bar = scroll.verticalScrollBar()
+    bar.rangeChanged.connect(lambda _lo, hi: lay.setContentsMargins(0, 0, 10 if hi > 0 else 20, 32))
     outer.addWidget(scroll, 1)
     return w, lay, scroll
 
@@ -219,7 +221,7 @@ class KeyCap(QLabel):
         self.setObjectName("key")
 
 
-class HotkeyButton(QPushButton):
+class HotkeyButton(GlassButton):
     """Bouton « Modifier » : à l'activation, la prochaine combinaison pressée devient le raccourci."""
 
     chosen = Signal(int, int)           # touche virtuelle, modificateurs
@@ -227,7 +229,7 @@ class HotkeyButton(QPushButton):
     MODS_VK = {0x10, 0x11, 0x12, 0x5B, 0x5C, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5}
 
     def __init__(self):
-        super().__init__("Modifier")
+        super().__init__("Modifier", "secondary")
         self.setObjectName("secondary")
         self.setProperty("compact", True)
         self.setCursor(Qt.PointingHandCursor)
@@ -310,7 +312,7 @@ class RecordPage(QWidget):
         c_audio.add_row(Row("Volume du micro", "Monte-le si ta voix est trop faible", self.mic_gain))
         system_sound = Toggle(cfg["rec_system"])
         system_sound.toggled.connect(lambda v: self.cfg.set("rec_system", v))
-        c_audio.add_row(Row("Son de l'ordinateur", "Expérimental : ce que tu entends. Peut parasiter certaines cartes audio virtuelles", system_sound, icon="audio"))
+        c_audio.add_row(Row("Son de l'ordinateur", "Ce que tu entends sur ton PC", system_sound, icon="audio"))
         self.sys_gain = Select([("50 %", 0.5), ("75 %", 0.75), ("100 %", 1.0)], cfg["rec_sys_gain"], 110)
         self.sys_gain.currentIndexChanged.connect(lambda _: self.cfg.set("rec_sys_gain", self.sys_gain.currentData()))
         c_audio.add_row(Row("Volume du son de l'ordinateur", "Baisse-le pour que ta voix reste bien audible", self.sys_gain))
