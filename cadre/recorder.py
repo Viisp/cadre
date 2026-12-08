@@ -52,6 +52,23 @@ def _bind_to_app(proc):
 _encoder = {"name": None}
 _dda = {"ok": None}
 _mics = {"list": None}
+_tqs = {"ok": None}
+
+
+def queue_args(n):
+    """-thread_queue_size n devant une entrée, si ce ffmpeg le connaît encore : les versions 9.1 et suivantes l'ont retiré des
+    entrées (elles gèrent leurs files d'attente seules) et refusent tout l'enregistrement s'il est là."""
+    if _tqs["ok"] is None:
+        ff, ok = ffmpeg_path(), False
+        if ff:
+            try:
+                ok = subprocess.run([ff, "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-thread_queue_size", "8", "-i",
+                                     "anullsrc", "-t", "0.01", "-f", "null", "-"], capture_output=True, timeout=15,
+                                    creationflags=NO_WINDOW).returncode == 0
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+        _tqs["ok"] = ok
+    return ["-thread_queue_size", str(n)] if _tqs["ok"] else []
 
 
 def ffmpeg_path():
@@ -244,21 +261,23 @@ def build_command(ff, enc, fps, cursor, x, y, w, h, path, mic=None, mic_gain=1.0
     cmd = [ff, "-hide_banner", "-loglevel", "error", "-y"]
     if dda:
         idx, dx, dy = dda
-        cmd += ["-f", "lavfi", "-thread_queue_size", "64",
+        cmd += ["-f", "lavfi", *queue_args(64),
                 "-i", f"ddagrab=output_idx={idx}:framerate={fps}:draw_mouse={1 if cursor else 0}:offset_x={dx}:offset_y={dy}:video_size={w}x{h}"]
     else:
-        cmd += ["-f", "gdigrab", "-thread_queue_size", "64", "-framerate", str(fps), "-draw_mouse", "1" if cursor else "0",
+        cmd += ["-f", "gdigrab", *queue_args(64), "-framerate", str(fps), "-draw_mouse", "1" if cursor else "0",
                 "-offset_x", str(x), "-offset_y", str(y), "-video_size", f"{w}x{h}", "-i", "desktop"]
     inputs = []                                          # (indice d'entrée, volume)
     if mic:
-        cmd += ["-f", "dshow", "-thread_queue_size", "1024", "-rtbufsize", "16M", "-audio_buffer_size", "50", "-use_wallclock_as_timestamps", "1", "-i", f"audio={mic}"]
+        # horodatage par l'horloge du micro lui-même, et non au moment où ffmpeg le lit : pendant l'enregistrement de l'image,
+        # ffmpeg lit le micro par paquets irréguliers, et l'heure de lecture faisait couper le son ~3 fois par seconde
+        cmd += ["-f", "dshow", *queue_args(1024), "-rtbufsize", "16M", "-audio_buffer_size", "50", "-i", f"audio={mic}"]
         inputs.append((len(inputs) + 1, mic_gain))
     if port:
         # flux continu (les silences sont comblés à la source) : l'horodatage suit le nombre d'échantillons
-        cmd += ["-f", "s16le", "-thread_queue_size", "1024", "-ar", str(sys_rate), "-ac", "2", "-i", f"tcp://127.0.0.1:{port}?listen=1"]
+        cmd += ["-f", "s16le", *queue_args(1024), "-ar", str(sys_rate), "-ac", "2", "-i", f"tcp://127.0.0.1:{port}?listen=1"]
         inputs.append((len(inputs) + 1, sys_gain))
     if inputs:
-        # horodatage par l'horloge : micro et son de l'ordinateur restent calés sur l'image ; les trous sont comblés par du silence
+        # micro et son de l'ordinateur calés sur l'image : une petite dérive d'horloge est rattrapée en douceur
         parts = [f"[{i}:a]volume={g:g},aresample=48000:async=1000[a{i}]" for i, g in inputs]
         if len(inputs) == 2:
             parts.append("[a1][a2]amix=inputs=2:duration=longest:normalize=0[aout]")
@@ -460,7 +479,7 @@ class Recorder(QObject):
         if saved and not mic:
             log(f"micro « {saved} » introuvable : enregistrement sans micro")
             self.notice = f"Micro « {saved} » introuvable : enregistré sans micro."
-        elif mic != saved:
+        elif saved and mic != saved:
             log(f"micro renommé par Windows : « {saved} » devient « {mic} »")
             self.cfg.set("rec_mic", mic)
         self.loop = None
