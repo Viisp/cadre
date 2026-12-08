@@ -4,13 +4,14 @@ import copy
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import (QBrush, QColor, QIcon, QImage, QKeySequence, QPainter, QPainterPath, QPen, QShortcut)
+from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import (QBrush, QColor, QFont, QIcon, QImage, QKeySequence, QPainter, QPainterPath, QPen, QShortcut)
 try:                                                  # lecteur de Qt (image + son) ; sans lui, aperçu image par image via ffmpeg
     from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer, QVideoSink
 except ImportError:
     QMediaPlayer = None
-from PySide6.QtWidgets import (QAbstractItemView, QColorDialog, QHBoxLayout, QListWidget, QListWidgetItem, QSlider,
+from PySide6.QtWidgets import (QAbstractItemView, QFrame, QGridLayout, QHBoxLayout, QLineEdit, QListWidget,
+                               QListWidgetItem, QPushButton, QScrollArea, QSlider, QSpinBox, QStackedWidget,
                                QVBoxLayout, QWidget)
 
 from .. import subs, system
@@ -26,6 +27,9 @@ QListWidget {{ background: {C.surface}; border: 1px solid {C.line}; border-radiu
 QListWidget::item {{ padding: 6px 6px; border-radius: 3px; color: {C.t1}; }}
 QListWidget::item:selected {{ background: {C.raised}; border: 1px solid {C.accent}; }}
 QListWidget QLineEdit {{ background: {C.bg}; border: 1px solid {C.accent}; border-radius: 2px; padding: 2px 4px; }}
+QSpinBox {{ background: {C.raised}; border: 1px solid {C.line2}; border-radius: 3px; padding: 3px 6px;
+    min-height: 22px; min-width: 56px; }}
+QScrollArea {{ background: transparent; }}
 QSlider::groove:horizontal {{ height: 4px; background: {C.line2}; border-radius: 2px; }}
 QSlider::sub-page:horizontal {{ background: {C.accent}; border-radius: 2px; }}
 QSlider::handle:horizontal {{ background: {C.t1}; width: 8px; margin: -7px 0; border-radius: 2px; }}
@@ -137,32 +141,55 @@ class Preview(QWidget):
         if mode == "documentary":
             r, g, b, a = st["box"]
             p.fillRect(QRectF(*box), QColor(r, g, b, int(a * 255)))
+        if st.get("bg") and mode != "documentary":
+            p.fillRect(QRectF(*box), QColor(st["bg"]))
         if mode == "one-word":
             placed = [placed[act]] if act < len(placed) else placed
-        font = subs.qt_font((st["font"], st["weight"]))
+            act = 0
+        font = QFont(subs.qt_font((st["font"], st["weight"])))
+        if st.get("spacing"):
+            font.setLetterSpacing(QFont.AbsoluteSpacing, st["spacing"] * subs.scale_for(W, H) * 100 / em)
+        text_c, out_c = QColor(st["text"]), QColor(st["outline"])
         key = QColor(st["key"]) if st.get("key") else None
         stroke = st["stroke"] * scale
         cap = subs.cap_of(st["font"])
         for j, w in enumerate(placed):
+            if mode == "reveal" and j > act and not st.get("upcoming"):
+                continue
             if mode == "underlined" and j == act:
                 p.fillRect(QRectF(w.x, w.base + em * 0.12, w.w, st["bar"] * scale), QColor(st["accent"]))
             if mode == "box" and j == act:
                 padx, pady = em * 0.1, em * 0.08
                 p.fillRect(QRectF(w.x - padx, w.base - em * cap - pady, w.w + 2 * padx, em * cap + 2 * pady + em * 0.06),
                            QColor(st["accent"]))
-            color = QColor(st["accent"]) if mode in ("karaoke", "pop") and j == act else QColor("#ffffff")
+            if st.get("underline"):
+                p.fillRect(QRectF(w.x, w.base + em * 0.1, w.w, em * 0.07), text_c)
+            color = QColor(text_c)
             if key is not None and j != act and subs.is_key(pr.words[w.i].t):
                 color = QColor(key)
+            if j == act and (mode in ("karaoke", "pop") or (mode == "reveal" and st["accent"].upper() != "#FFFFFF")):
+                color = QColor(st["accent"])
+            if mode == "box" and j == act:
+                color = QColor(st.get("ink") or st["text"])
             if mode == "underlined" and j > act:
+                color.setAlphaF(st["upcoming"])
+            if mode == "reveal" and j > act:
                 color.setAlphaF(st["upcoming"])
             path = QPainterPath()
             path.addText(QPointF(0, 0), font, w.text)
             u = 100 / em                                   # 1 pixel de la vidéo, en unités du tracé
             p.save()
+            if st.get("tilt") and mode == "pop" and j == act:
+                c = QPointF(w.x + w.w / 2, w.base - em * cap / 2)
+                p.translate(c)
+                p.rotate(3)
+                p.translate(-c)
             p.translate(w.x, w.base)
             p.scale(em / 100, em / 100)
-            if mode in ("one-word", "box") and not (mode == "box" and j == act):
-                p.fillPath(path.translated(em * 0.05 * u, em * 0.05 * u), QColor(0, 0, 0, 150))
+            if st.get("italic"):
+                p.shear(-0.21, 0)
+            if (mode in ("one-word", "box") and not (mode == "box" and j == act)) or (mode == "reveal" and st.get("shadow")):
+                p.fillPath(path.translated(em * 0.05 * u, em * 0.05 * u), QColor(0, 0, 0, int(150 * color.alphaF())))
             if mode == "neon":
                 glow = QColor(st["accent"])
                 for width, alpha in ((em * 0.5, 40), (em * 0.3, 70), (em * 0.12, 160)) if j == act else ((em * 0.08, 110),):
@@ -171,8 +198,9 @@ class Preview(QWidget):
                 if j != act:
                     color.setAlpha(210)
             elif stroke:
-                p.strokePath(path, QPen(QColor(0, 0, 0, color.alpha()), stroke * u, Qt.SolidLine,
-                                        Qt.RoundCap, Qt.RoundJoin))
+                oc = QColor(out_c)
+                oc.setAlpha(color.alpha())
+                p.strokePath(path, QPen(oc, stroke * u, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
             p.fillPath(path, color)
             p.restore()
         for png, x, y, size, a, b in subs.emoji_items(pr, W, H, subs.qt_measure):
@@ -444,6 +472,155 @@ class Timeline(QWidget):
         self.update()
 
 
+# ====================================================================== petits réglages du panneau Texte
+TOG_QSS = f"""
+QPushButton#tog {{ background: {C.raised}; border: 1px solid {C.line2}; border-radius: 3px; min-height: 28px;
+    min-width: 34px; padding: 0 8px; color: {C.t1}; font-weight: 600; }}
+QPushButton#tog:hover {{ background: {C.hover}; }}
+QPushButton#tog:checked {{ border: 1px solid {C.accent}; color: {C.accent}; background: {C.surface}; }}
+"""
+
+# pastilles « Aa » : (texte, contour, épaisseur, fond), comme la grille de styles de CapCut
+PRESETS = [
+    dict(color="#FFFFFF", ocolor="#000000", stroke=10.0, bg=""),
+    dict(color="#FFFFFF", ocolor="#000000", stroke=0.0, bg=""),
+    dict(color="#FFE14D", ocolor="#000000", stroke=10.0, bg=""),
+    dict(color="#FF3B30", ocolor="#000000", stroke=10.0, bg=""),
+    dict(color="#FF9F0A", ocolor="#000000", stroke=10.0, bg=""),
+    dict(color="#38BDF8", ocolor="#000000", stroke=10.0, bg=""),
+    dict(color="#4ADE80", ocolor="#000000", stroke=10.0, bg=""),
+    dict(color="#111111", ocolor="#FFFFFF", stroke=10.0, bg=""),
+    dict(color="#111111", ocolor="#000000", stroke=0.0, bg="#FFFFFF"),
+    dict(color="#FFFFFF", ocolor="#000000", stroke=0.0, bg="#111111"),
+    dict(color="#FFFFFF", ocolor="#000000", stroke=0.0, bg="#7C3AED"),
+    dict(color="#111111", ocolor="#000000", stroke=0.0, bg="#FFE14D"),
+]
+PALETTE = ["#FFFFFF", "#D4D4D4", "#737373", "#111111", "#FFE14D", "#FFE600", "#FF9F0A", "#F2542D", "#FF3B30",
+           "#F472B6", "#C084FC", "#7C3AED", "#38BDF8", "#22D3EE", "#0A84FF", "#4ADE80", "#22C55E", "#C6F135"]
+
+
+def tog(text, tip):
+    b = QPushButton(text)
+    b.setObjectName("tog")
+    b.setCheckable(True)
+    b.setCursor(Qt.PointingHandCursor)
+    b.setToolTip(tip)
+    return b
+
+
+class ColorChip(QPushButton):
+    """Carré de couleur (vide = barré : aucune couleur)."""
+
+    def __init__(self, tip, size=28):
+        super().__init__()
+        self.setFixedSize(size, size)
+        self.setStyleSheet("QPushButton { min-height: 0px; min-width: 0px; padding: 0px; border: 0px; }")
+        self.setCursor(Qt.PointingHandCursor)
+        self.setToolTip(tip)
+        self.color = ""
+
+    def set_color(self, c):
+        self.color = c or ""
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        p.setPen(QPen(QColor(C.t1 if self.underMouse() else C.line2), 1))
+        p.setBrush(QColor(self.color) if self.color else QColor(C.raised))
+        p.drawRoundedRect(r, 3, 3)
+        if not self.color:
+            p.setPen(QPen(QColor(C.t3), 1.5))
+            p.drawLine(r.bottomLeft() + QPointF(5, -5), r.topRight() + QPointF(-5, 5))
+
+
+def color_btn(tip):
+    return ColorChip(tip)
+
+
+class Swatch(QPushButton):
+    """Pastille « Aa » qui montre un réglage tout fait (texte, contour, fond)."""
+
+    def __init__(self, preset):
+        super().__init__()
+        self.preset = preset
+        self.setFixedSize(38, 38)
+        self.setStyleSheet("QPushButton { min-height: 0px; min-width: 0px; padding: 0px; border: 0px; }")
+        self.setCursor(Qt.PointingHandCursor)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        pr = self.preset
+        p.setPen(QPen(QColor(C.t1 if self.underMouse() else C.line2), 1))
+        p.setBrush(QColor(pr["bg"]) if pr["bg"] else QColor(C.raised))
+        p.drawRoundedRect(r, 3, 3)
+        font = QFont(subs.qt_font(("montserrat", 900)))
+        path = QPainterPath()
+        path.addText(QPointF(0, 0), font, "Aa")
+        br = path.boundingRect()
+        k = 16 / 100
+        p.translate(r.center().x() - br.center().x() * k, r.center().y() - br.center().y() * k)
+        p.scale(k, k)
+        if pr["stroke"]:
+            p.strokePath(path, QPen(QColor(pr["ocolor"]), 22, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.fillPath(path, QColor(pr["color"]))
+
+
+class ColorPopup(QFrame):
+    """Choix de couleur moderne : pastilles + code couleur (remplace la boîte de Windows)."""
+    chosen = Signal(str)
+
+    def __init__(self, title, current, parent):
+        super().__init__(parent, Qt.Popup)
+        self.setAttribute(Qt.WA_DeleteOnClose, True)
+        self.setObjectName("pop")
+        self.setStyleSheet(f"QFrame#pop {{ background: {C.surface}; border: 1px solid {C.line2}; border-radius: 4px; }}"
+                           f"QLineEdit {{ background: {C.bg}; border: 1px solid {C.line2}; border-radius: 3px;"
+                           f" padding: 4px 6px; font-family: Consolas; }}")
+        v = QVBoxLayout(self)
+        v.setContentsMargins(12, 10, 12, 12)
+        v.setSpacing(8)
+        v.addWidget(label(title, "muted"))
+        grid = QGridLayout()
+        grid.setSpacing(6)
+        for n, c in enumerate(PALETTE):
+            chip = ColorChip(c, 26)
+            chip.set_color(c)
+            chip.clicked.connect(lambda _=False, col=c: self._pick(col))
+            grid.addWidget(chip, n // 6, n % 6)
+        v.addLayout(grid)
+        h = QHBoxLayout()
+        self.prev = ColorChip("", 26)
+        self.prev.set_color(current)
+        h.addWidget(self.prev)
+        self.hex = QLineEdit(current.upper())
+        self.hex.setMaxLength(7)
+        self.hex.setPlaceholderText("#RRGGBB")
+        self.hex.textChanged.connect(self._typed)
+        self.hex.returnPressed.connect(lambda: self._pick(self.hex.text()))
+        h.addWidget(self.hex, 1)
+        ok = QPushButton("OK")
+        ok.setObjectName("tog")
+        ok.setCursor(Qt.PointingHandCursor)
+        ok.clicked.connect(lambda: self._pick(self.hex.text()))
+        h.addWidget(ok)
+        v.addLayout(h)
+
+    def _typed(self, t):
+        t = t if t.startswith("#") else "#" + t
+        if QColor.isValidColorName(t) and len(t) == 7:
+            self.prev.set_color(t)
+
+    def _pick(self, c):
+        c = c if c.startswith("#") else "#" + c
+        if QColor.isValidColorName(c) and len(c) == 7:
+            self.chosen.emit(QColor(c).name().upper())
+            self.close()
+
+
 # ====================================================================== fenêtre
 class MontageWindow(QWidget):
     exported = Signal(str)
@@ -460,7 +637,7 @@ class MontageWindow(QWidget):
         self.setWindowIcon(QIcon(str(ASSETS / "app.ico")))
         self.setObjectName("root")
         self.setAttribute(Qt.WA_StyledBackground, True)
-        self.setStyleSheet(f"QWidget#root {{ background: {C.bg}; }}" + LOCAL_QSS)
+        self.setStyleSheet(f"QWidget#root {{ background: {C.bg}; }}" + LOCAL_QSS + TOG_QSS)
         self.setAttribute(Qt.WA_DeleteOnClose, True)
         self.resize(1200, 800)
         self.setMinimumSize(900, 620)
@@ -591,7 +768,7 @@ class MontageWindow(QWidget):
     # ---------- panneau des sous-titres ----------
     def _side(self):
         side = QWidget()
-        side.setFixedWidth(320)
+        side.setFixedWidth(340)
         v = QVBoxLayout(side)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(8)
@@ -612,61 +789,146 @@ class MontageWindow(QWidget):
         self.sub_progress = Progress()
         self.sub_progress.hide()
         v.addWidget(self.sub_progress)
+        self.tabs = Segmented([("text", "Texte"), ("lines", "Phrases")], "text")
+        self.tabs.changed.connect(lambda k: self.stack.setCurrentIndex(0 if k == "text" else 1))
+        v.addWidget(self.tabs)
+        self.stack = QStackedWidget()
+        v.addWidget(self.stack, 1)
 
-        ra = QHBoxLayout()
-        ra.addWidget(label("Appliquer à toutes les phrases", "muted"))
-        ra.addStretch()
+        # ----- onglet Texte (façon CapCut)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        page = QWidget()
+        g = QGridLayout(page)
+        g.setContentsMargins(0, 4, 8, 4)
+        g.setHorizontalSpacing(10)
+        g.setVerticalSpacing(10)
+        g.setColumnStretch(1, 1)
+        row = 0
+
+        def line(title, w):
+            nonlocal row
+            g.addWidget(label(title, "muted"), row, 0)
+            g.addWidget(w, row, 1)
+            row += 1
+
+        def hbox(*ws):
+            box = QWidget()
+            h = QHBoxLayout(box)
+            h.setContentsMargins(0, 0, 0, 0)
+            h.setSpacing(6)
+            for w in ws:
+                h.addWidget(w)
+            h.addStretch()
+            return box
+
         self.all_toggle = Toggle(True)
         self.all_toggle.setToolTip("Activé : les réglages changent toutes les phrases. Désactivé : seulement la phrase choisie.")
         self.all_toggle.toggled.connect(self._all_changed)
-        ra.addWidget(self.all_toggle)
-        v.addLayout(ra)
-        v.addWidget(label("Style", "muted"))
-        self.style_sel = Select([(s["label"], k) for k, s in subs.STYLES.items()], self.project.style, 320)
+        line("Appliquer à toutes", hbox(self.all_toggle))
+        self.style_sel = Select([(s["label"], k) for k, s in subs.STYLES.items()], self.project.style, 210)
         self.style_sel.currentIndexChanged.connect(self._style_changed)
-        v.addWidget(self.style_sel)
-        r = QHBoxLayout()
-        r.addWidget(label("Taille", "muted"))
+        line("Modèle", self.style_sel)
+        grid = QWidget()
+        sg = QGridLayout(grid)
+        sg.setContentsMargins(0, 0, 0, 0)
+        sg.setSpacing(6)
+        for n, preset in enumerate(PRESETS):
+            sw = Swatch(preset)
+            sw.clicked.connect(lambda _=False, pr=preset: self._set_many(pr))
+            sg.addWidget(sw, n // 6, n % 6)
+        g.addWidget(grid, row, 0, 1, 2)
+        row += 1
+        self.font_sel = Select([("Police du modèle", "")] + [(f["label"], k) for k, f in subs.FONT_SET.items()],
+                               self.project.font, 210)
+        self.font_sel.currentIndexChanged.connect(lambda: self._set("font", self.font_sel.currentData()))
+        line("Police", self.font_sel)
         self.size_sl = QSlider(Qt.Horizontal)
-        self.size_sl.setRange(60, 160)
+        self.size_sl.setRange(50, 200)
         self.size_sl.setValue(int(self.project.size * 100))
         self.size_sl.valueChanged.connect(self._size_changed)
-        r.addWidget(self.size_sl, 1)
-        self.color_btn = button("", "ghost", compact=True)
-        self.color_btn.setFixedSize(30, 30)
-        self.color_btn.setToolTip("Couleur du mot en cours")
-        self.color_btn.clicked.connect(self._pick_color)
-        r.addWidget(self.color_btn)
-        v.addLayout(r)
-        self.font_sel = Select([("Police du style", "")] + [(f["label"], k) for k, f in subs.FONT_SET.items()],
-                               self.project.font, 320)
-        self.font_sel.setToolTip("Police")
-        self.font_sel.currentIndexChanged.connect(lambda: self._set("font", self.font_sel.currentData()))
-        v.addWidget(self.font_sel)
-        self.case_sel = Select([(t, k) for k, t in subs.CASES.items()], self.project.case, 320)
-        self.case_sel.setToolTip("Majuscules")
-        self.case_sel.currentIndexChanged.connect(self._case_changed)
-        v.addWidget(self.case_sel)
-        re_ = QHBoxLayout()
-        re_.addWidget(label("Émojis automatiques", "muted"))
-        re_.addStretch()
+        line("Taille", self.size_sl)
+        self.b_btn, self.u_btn, self.i_btn = (tog("B", "Gras"), tog("U", "Souligné"), tog("I", "Italique"))
+        f = self.b_btn.font()
+        f.setBold(True)
+        self.b_btn.setFont(f)
+        f = self.i_btn.font()
+        f.setItalic(True)
+        self.i_btn.setFont(f)
+        f = self.u_btn.font()
+        f.setUnderline(True)
+        self.u_btn.setFont(f)
+        self.b_btn.clicked.connect(lambda on: self._set("bold", 1 if on else 0))
+        self.u_btn.clicked.connect(lambda on: self._set("underline", on))
+        self.i_btn.clicked.connect(lambda on: self._set("italic", on))
+        line("Motif", hbox(self.b_btn, self.u_btn, self.i_btn))
+        self.case_btns = {"upper": tog("TT", "TOUT EN MAJUSCULES"), "lower": tog("tt", "tout en minuscules"),
+                          "first": tog("Tt", "Majuscule au début de chaque phrase")}
+        for key, b in self.case_btns.items():
+            b.clicked.connect(lambda on, k=key: self._set("case", k if on else "asis"))
+        line("Casse", hbox(*self.case_btns.values()))
+        self.text_btn = color_btn("Couleur du texte")
+        self.text_btn.clicked.connect(lambda: self._pick("color", "text", "Couleur du texte"))
+        self.out_btn = color_btn("Couleur du contour")
+        self.out_btn.clicked.connect(lambda: self._pick("ocolor", "outline", "Couleur du contour"))
+        self.color_btn = color_btn("Couleur du mot en cours")
+        self.color_btn.clicked.connect(lambda: self._pick("accent", "accent", "Couleur du mot en cours"))
+        line("Couleurs", hbox(self.text_btn, self.out_btn, self.color_btn))
+        g.addWidget(label("texte · contour · mot dit", "faint"), row, 1)
+        row += 1
+        self.stroke_sp = QSpinBox()
+        self.stroke_sp.setRange(0, 30)
+        self.stroke_sp.setToolTip("Épaisseur du contour")
+        self.stroke_sp.valueChanged.connect(lambda v: self._set("stroke", float(v)))
+        line("Contour", hbox(self.stroke_sp))
+        self.sp_sp = QSpinBox()
+        self.sp_sp.setRange(-5, 40)
+        self.sp_sp.setToolTip("Espace entre les lettres")
+        self.sp_sp.valueChanged.connect(lambda v: self._set("spacing", float(v)))
+        line("Caractère", hbox(self.sp_sp))
+        self.align_btns = {"left": tog("⯇", "Aligné à gauche"), "center": tog("≡", "Centré"),
+                           "right": tog("⯈", "Aligné à droite")}
+        for key, b in self.align_btns.items():
+            b.clicked.connect(lambda _on, k=key: self._set("align", k))
+        line("Alignement", hbox(*self.align_btns.values()))
+        self.bg_btn = color_btn("Fond derrière la phrase")
+        self.bg_btn.clicked.connect(lambda: self._pick("bg", "bg", "Fond derrière la phrase"))
+        bg_off = tog("Aucun", "Pas de fond")
+        bg_off.setCheckable(False)
+        bg_off.clicked.connect(lambda: self._set("bg", ""))
+        line("Fond", hbox(self.bg_btn, bg_off))
         self.emoji_toggle = Toggle(self.project.emoji)
         self.emoji_toggle.setToolTip("Un émoji au-dessus de la phrase quand un mot clé est dit (argent, feu, voiture…)")
         self.emoji_toggle.toggled.connect(self._emoji_changed)
-        re_.addWidget(self.emoji_toggle)
-        v.addLayout(re_)
+        line("Émojis auto", hbox(self.emoji_toggle))
+        reset = tog("Revenir au modèle", "Efface couleurs, contour, motif… et garde le modèle")
+        reset.setCheckable(False)
+        reset.clicked.connect(lambda: self._set_many({k: getattr(subs.Project, k) for k in subs.Project.LOOK}
+                                                    | {"accent": "", "font": "", "case": "asis"}))
+        g.addWidget(reset, row, 0, 1, 2, Qt.AlignLeft)
+        row += 1
+        g.setRowStretch(row, 1)
+        scroll.setWidget(page)
+        self.stack.addWidget(scroll)
 
-        v.addWidget(label("Double-clic sur une phrase pour la corriger", "faint"))
+        # ----- onglet Phrases
+        lines = QWidget()
+        lv = QVBoxLayout(lines)
+        lv.setContentsMargins(0, 4, 0, 0)
+        lv.setSpacing(8)
+        lv.addWidget(label("Double-clic sur une phrase pour la corriger", "faint"))
         self.list = QListWidget()
         self.list.setEditTriggers(QAbstractItemView.DoubleClicked | QAbstractItemView.EditKeyPressed)
         self.list.itemChanged.connect(self._item_edited)
         self.list.currentRowChanged.connect(self._row_changed)
-        v.addWidget(self.list, 1)
+        lv.addWidget(self.list, 1)
         self.apply_btn = button("", "secondary", compact=True)
         self.apply_btn.setToolTip("Fait la même correction partout dans la vidéo")
         self.apply_btn.clicked.connect(self._apply_all)
         self.apply_btn.hide()
-        v.addWidget(self.apply_btn)
+        lv.addWidget(self.apply_btn)
         r2 = QHBoxLayout()
         add = button("Ajouter", "ghost", compact=True, icon="text")
         add.setToolTip("Ajoute une phrase à la tête de lecture")
@@ -676,8 +938,9 @@ class MontageWindow(QWidget):
         rm.clicked.connect(self._remove_cue)
         r2.addWidget(rm)
         r2.addStretch()
-        v.addLayout(r2)
-        self._update_color_btn()
+        lv.addLayout(r2)
+        self.stack.addWidget(lines)
+        self._sync_controls()
         return side
 
     def _refresh_subs(self, keep_row=True):
@@ -802,19 +1065,29 @@ class MontageWindow(QWidget):
                 self._sync_controls()
                 return
             self.project.set_cue(cue, key, value)
-        self._update_color_btn()
+        self._sync_controls()
         self._refresh_subs()
         self._touched()
 
     def _sync_controls(self):
         v = self._cur_view()
-        for w, val in ((self.style_sel, v.style), (self.case_sel, v.case), (self.font_sel, v.font)):
+        st = v.st()
+        for w, val in ((self.style_sel, v.style), (self.font_sel, v.font)):
             w.blockSignals(True)
             w.set_data(val)
             w.blockSignals(False)
-        self.size_sl.blockSignals(True)
-        self.size_sl.setValue(int(v.size * 100))
-        self.size_sl.blockSignals(False)
+        for w, val in ((self.size_sl, int(v.size * 100)), (self.stroke_sp, int(st["stroke"])),
+                       (self.sp_sp, int(st.get("spacing", 0)))):
+            w.blockSignals(True)
+            w.setValue(val)
+            w.blockSignals(False)
+        self.b_btn.setChecked(st["weight"] >= 900)
+        self.u_btn.setChecked(bool(st.get("underline")))
+        self.i_btn.setChecked(bool(st.get("italic")))
+        for k, b in self.case_btns.items():
+            b.setChecked(v.case == k or (k == "upper" and v.case == "asis" and bool(st.get("upper"))))
+        for k, b in self.align_btns.items():
+            b.setChecked(st.get("align", "center") == k)
         self._update_color_btn()
         self.emoji_toggle.blockSignals(True)
         self.emoji_toggle.setChecked(self.project.emoji)
@@ -835,16 +1108,32 @@ class MontageWindow(QWidget):
     def _size_changed(self, v):
         self._set("size", v / 100)
 
-    def _case_changed(self):
-        self._set("case", self.case_sel.currentData())
+    def _pick(self, key, st_key, title):
+        btn = {"color": self.text_btn, "ocolor": self.out_btn, "accent": self.color_btn, "bg": self.bg_btn}[key]
+        pop = ColorPopup(title, self._cur_view().st().get(st_key) or "#000000", self)
+        pop.chosen.connect(lambda c: self._set(key, c))
+        pop.move(btn.mapToGlobal(btn.rect().bottomLeft()) - QPoint(pop.sizeHint().width() // 2, -6))
+        pop.show()
 
-    def _pick_color(self):
-        c = QColorDialog.getColor(QColor(self._cur_view().st()["accent"]), self, "Couleur du mot en cours")
-        if c.isValid():
-            self._set("accent", c.name())
+    def _set_many(self, values):
+        for k, val in values.items():
+            if self.all_toggle.isChecked():
+                self.project.set_all(k, val)
+            else:
+                cue = self._sel_cue()
+                if cue is None:
+                    self.sub_status.setText("Choisis d'abord une phrase (dans la liste ou sur la timeline).")
+                    return
+                self.project.set_cue(cue, k, val)
+        self._sync_controls()
+        self._refresh_subs()
+        self._touched()
 
     def _update_color_btn(self):
-        self.color_btn.setStyleSheet(f"background: {self._cur_view().st()['accent']}; border-radius: 4px;")
+        st = self._cur_view().st()
+        for b, c in ((self.text_btn, st["text"]), (self.out_btn, st["outline"]), (self.color_btn, st["accent"]),
+                     (self.bg_btn, st.get("bg") or "")):
+            b.set_color(c)
 
     def _show_changed(self, on):
         self.preview.show_subs = on

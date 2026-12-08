@@ -52,6 +52,13 @@ KEYWORDS = [
     (("ordinateur", "ordi", "pc", "code", "logiciel"), "1f4bb"),
     (("livre", "lire", "école", "ecole", "apprend", "cours"), "1f4da"),
     (("top", "génial", "genial", "super", "excellent", "magnifique"), "1f525"),
+    (("braqu", "vol", "voleur", "banque", "casse", "cambriol"), "1f4b0"),
+    (("arme", "flingue", "fusil", "tir", "tirer", "balle", "shoot"), "1f4a5"),
+    (("fuir", "fuis", "cours", "courir", "sauve", "partir", "go"), "1f3c3"),
+    (("gg", "ez", "facile", "noob", "boss", "niveau", "level"), "1f3ae"),
+    (("oh", "quoi", "hein", "sérieux", "serieux", "attends"), "1f62e"),
+    (("non",), "274c"),
+    (("oui", "ouais", "ok", "exactement", "voilà", "voila"), "2705"),
 ]
 
 
