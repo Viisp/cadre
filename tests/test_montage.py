@@ -69,7 +69,8 @@ assert subs.pieces(4.5, 5.0, pr.keep(6.0)) == [(2.5, 3.0)]
 for style in subs.STYLES:
     pr.style = style
     ass = subs.to_ass(pr, 1080, 1920, subs.qt_measure, pr.keep(6.0))
-    assert "Bonjour" in ass and "Fin" in ass
+    assert "bonjour" in ass.lower() and "fin" in ass.lower()
+pr.style = "documentary"
 d = run(Export(src, pr.keep(6.0), crop_box(1280, 720), ass, subs.FONTS))
 assert d.endswith("(TikTok 2).mp4") and abs(media_duration(d) - 3.5) < 0.2, media_duration(d)
 srt = subs.to_srt(pr, pr.keep(6.0))
@@ -137,3 +138,22 @@ win.all_toggle.setChecked(False); win.bar.sel_cue = 0; win.size_sl.setValue(120)
 assert win.project.cue_view(win.project.cues()[0]).size == 1.2 and win.project.size == 1.0
 win.close()
 print("OK par phrase")
+
+# nouveaux styles, polices, émojis incrustés
+pr = subs.Project(words=[subs.Word("Gagner", 0.2, 0.6), subs.Word("de", 0.6, 0.7), subs.Word("l'argent", 0.7, 1.2),
+                         subs.Word("voiture", 4.2, 4.8)], style="pop")
+keep = [(0.0, 2.0), (4.0, 5.5)]
+for st in ("pop", "box", "neon"):
+    for font in ("", "anton", "bebas", "bangers", "poppins"):
+        pr.style, pr.font = st, font
+        assert "Gagner" in subs.to_ass(pr, 1080, 1920, subs.qt_measure, keep).replace("GAGNER", "Gagner")
+pr.style, pr.font = "pop", ""
+items = subs.emoji_items(pr, 1080, 1920, subs.qt_measure)
+assert len(items) == 2 and all(Path(i[0]).exists() for i in items), items
+ov = [(png, x, y, s, a, b) for png, x, y, s, a0, b0 in items for a, b in subs.pieces(a0, b0, keep)]
+e = run(Export(src, keep, crop_box(1280, 720), subs.to_ass(pr, 1080, 1920, subs.qt_measure, keep), subs.FONTS,
+               overlays=ov))
+assert video_size(e) == (1080, 1920) and abs(media_duration(e) - 3.5) < 0.2, media_duration(e)
+e1 = run(Export(src, [(1.0, 3.0)], None, None, None, overlays=ov[:1]))
+assert abs(media_duration(e1) - 2.0) < 0.2
+print("OK styles + émojis")

@@ -76,11 +76,12 @@ def _ts(t):
     return f"{max(0.0, t):.3f}"
 
 
-def edit_command(ff, src, keep, dst, enc="libx264", box=None, ass=False, audio=True):
+def edit_command(ff, src, keep, dst, enc="libx264", box=None, ass=False, audio=True, overlays=()):
     """Commande ffmpeg du montage. keep : parties gardées [(début, fin)] ; box : cadre 9:16 (x, y, w, h) à agrandir
     en 1080x1920 ; ass : incruster subs.ass (dossier de travail de ffmpeg, polices dans ./fonts).
     Une seule partie qui commence au début, sans recadrage ni sous-titres : simple copie (instantané, sans perte).
-    Sinon réencodage (rapide avec la carte NVIDIA) : une copie ne peut couper que sur une image clé."""
+    Sinon réencodage (rapide avec la carte NVIDIA) : une copie ne peut couper que sur une image clé.
+    overlays : images posées par-dessus (émojis) [(png, x, y, taille, début, fin)], temps de la vidéo finale."""
     base = [ff, "-hide_banner", "-y", "-nostats", "-progress", "pipe:1", "-loglevel", "error"]
     enc_args = [*encoder_args(enc, "h264", "high"), "-pix_fmt", "yuv420p"]
     aud = ["-c:a", "aac", "-b:a", "192k"] if audio else []
@@ -91,6 +92,8 @@ def edit_command(ff, src, keep, dst, enc="libx264", box=None, ass=False, audio=T
         post.append(f"crop={w}:{h}:{x}:{y},scale={TIKTOK_W}:{TIKTOK_H}:flags=lanczos,setsar=1")
     if ass:
         post.append("subtitles=subs.ass:fontsdir=fonts")
+    if overlays:
+        return _overlay_command(base, ff, src, keep, post, enc_args, aud, tail, audio, overlays)
     if len(keep) == 1:
         a, b = keep[0]
         if a <= COPY_TOLERANCE and not post:
@@ -111,16 +114,46 @@ def edit_command(ff, src, keep, dst, enc="libx264", box=None, ass=False, audio=T
     return base + ["-i", src, "-filter_complex", graph, *maps, *enc_args, *aud, *tail]
 
 
+def _overlay_command(base, ff, src, keep, post, enc_args, aud, tail, audio, overlays):
+    """Même montage, avec en plus des images (émojis) posées à des moments précis : tout dans un seul graphe."""
+    ins, parts = [], []
+    if len(keep) == 1:
+        a, b = keep[0]
+        ins = ["-ss", _ts(a), "-t", _ts(b - a), "-i", src]
+        vsrc, amap = "[0:v:0]", ["-map", "0:a?"]
+    else:
+        labels = ""
+        for n, (a, b) in enumerate(keep):
+            parts.append(f"[0:v:0]trim=start={_ts(a)}:end={_ts(b)},setpts=PTS-STARTPTS[v{n}]")
+            labels += f"[v{n}]"
+            if audio:
+                parts.append(f"[0:a:0]atrim=start={_ts(a)}:end={_ts(b)},asetpts=PTS-STARTPTS[a{n}]")
+                labels += f"[a{n}]"
+        parts.append(f"{labels}concat=n={len(keep)}:v=1:a={1 if audio else 0}[vc]" + ("[ao]" if audio else ""))
+        ins = ["-i", src]
+        vsrc, amap = "[vc]", (["-map", "[ao]"] if audio else [])
+    parts.append(f"{vsrc}{','.join(post) if post else 'null'}[o0]")
+    for k, (png, x, y, size, a, b) in enumerate(overlays):
+        ins += ["-i", png]
+        s = max(2, int(round(size)))
+        parts.append(f"[{k + 1}:v]scale={s}:{s},format=rgba[e{k}]")
+        parts.append(f"[o{k}][e{k}]overlay=x={int(round(x))}:y={int(round(y))}:enable='between(t,{a:.3f},{b:.3f})'"
+                     f"[o{k + 1}]")
+    graph = ";".join(parts)
+    return base + ins + ["-filter_complex", graph, "-map", f"[o{len(overlays)}]", *amap, *enc_args, *aud, *tail]
+
+
 class Export(QObject):
     """Lance un export en arrière-plan. progress : 0..1. done : chemin du fichier. failed : message."""
     progress = Signal(float)
     done = Signal(str)
     failed = Signal(str)
 
-    def __init__(self, src, keep, box=None, ass=None, fonts=None, suffix=None):
+    def __init__(self, src, keep, box=None, ass=None, fonts=None, suffix=None, overlays=()):
         """keep : parties gardées ; ass : texte du fichier de sous-titres ; fonts : dossier des polices."""
         super().__init__()
         self.src, self.keep, self.box, self.ass, self.fonts = src, list(keep), box, ass, fonts
+        self.overlays = list(overlays)
         self.suffix = suffix or ("TikTok" if box else "sous-titres" if ass else "coupé")
         self.total = max(0.1, sum(b - a for a, b in self.keep))
         self.audio = has_audio(src)
@@ -141,7 +174,8 @@ class Export(QObject):
             Path(self.cwd, "subs.ass").write_text(self.ass, encoding="utf-8")
             shutil.copytree(self.fonts, Path(self.cwd, "fonts"))
         self.dst = out_path(self.src, self.suffix)
-        return edit_command(ff, self.src, self.keep, self.dst, enc, self.box, bool(self.ass), self.audio)
+        return edit_command(ff, self.src, self.keep, self.dst, enc, self.box, bool(self.ass), self.audio,
+                            self.overlays)
 
     def _attempt(self, cmd):
         log("montage : " + " ".join(f'"{a}"' if " " in a else a for a in cmd[1:]))

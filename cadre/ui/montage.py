@@ -22,13 +22,13 @@ from .theme import C
 from .widgets import Elided, Progress, Segmented, Select, Toggle, button, label
 
 LOCAL_QSS = f"""
-QListWidget {{ background: {C.surface}; border: 1px solid {C.line}; border-radius: 8px; padding: 4px; }}
-QListWidget::item {{ padding: 6px 6px; border-radius: 6px; color: {C.t1}; }}
+QListWidget {{ background: {C.surface}; border: 1px solid {C.line}; border-radius: 4px; padding: 4px; }}
+QListWidget::item {{ padding: 6px 6px; border-radius: 3px; color: {C.t1}; }}
 QListWidget::item:selected {{ background: {C.raised}; border: 1px solid {C.accent}; }}
-QListWidget QLineEdit {{ background: {C.bg}; border: 1px solid {C.accent}; border-radius: 4px; padding: 2px 4px; }}
+QListWidget QLineEdit {{ background: {C.bg}; border: 1px solid {C.accent}; border-radius: 2px; padding: 2px 4px; }}
 QSlider::groove:horizontal {{ height: 4px; background: {C.line2}; border-radius: 2px; }}
 QSlider::sub-page:horizontal {{ background: {C.accent}; border-radius: 2px; }}
-QSlider::handle:horizontal {{ background: {C.t1}; width: 14px; margin: -6px 0; border-radius: 7px; }}
+QSlider::handle:horizontal {{ background: {C.t1}; width: 8px; margin: -7px 0; border-radius: 2px; }}
 """
 
 
@@ -58,6 +58,7 @@ class Preview(QWidget):
         self._drag = None
         self._sub_rect = QRectF()     # zone des sous-titres affichés, en coordonnées de la fenêtre
         self._cue = None
+        self._emoji = {}
         self.apply_all = True
         self.setMouseTracking(True)
 
@@ -138,26 +139,48 @@ class Preview(QWidget):
             p.fillRect(QRectF(*box), QColor(r, g, b, int(a * 255)))
         if mode == "one-word":
             placed = [placed[act]] if act < len(placed) else placed
-        font = subs.qt_font(st["weight"])
+        font = subs.qt_font((st["font"], st["weight"]))
+        key = QColor(st["key"]) if st.get("key") else None
         stroke = st["stroke"] * scale
+        cap = subs.cap_of(st["font"])
         for j, w in enumerate(placed):
             if mode == "underlined" and j == act:
                 p.fillRect(QRectF(w.x, w.base + em * 0.12, w.w, st["bar"] * scale), QColor(st["accent"]))
+            if mode == "box" and j == act:
+                padx, pady = em * 0.1, em * 0.08
+                p.fillRect(QRectF(w.x - padx, w.base - em * cap - pady, w.w + 2 * padx, em * cap + 2 * pady + em * 0.06),
+                           QColor(st["accent"]))
+            color = QColor(st["accent"]) if mode in ("karaoke", "pop") and j == act else QColor("#ffffff")
+            if key is not None and j != act and subs.is_key(pr.words[w.i].t):
+                color = QColor(key)
+            if mode == "underlined" and j > act:
+                color.setAlphaF(st["upcoming"])
             path = QPainterPath()
             path.addText(QPointF(0, 0), font, w.text)
+            u = 100 / em                                   # 1 pixel de la vidéo, en unités du tracé
             p.save()
             p.translate(w.x, w.base)
             p.scale(em / 100, em / 100)
-            color = QColor(st["accent"]) if mode == "karaoke" and j == act else QColor("#ffffff")
-            if mode == "underlined" and j > act:
-                color.setAlphaF(st["upcoming"])
-            if mode == "one-word":
-                p.fillPath(path.translated(em * 0.05 * 100 / em, em * 0.05 * 100 / em), QColor(0, 0, 0, 150))
-            if stroke:
-                p.strokePath(path, QPen(QColor(0, 0, 0, color.alpha()), stroke * 100 / em, Qt.SolidLine,
+            if mode in ("one-word", "box") and not (mode == "box" and j == act):
+                p.fillPath(path.translated(em * 0.05 * u, em * 0.05 * u), QColor(0, 0, 0, 150))
+            if mode == "neon":
+                glow = QColor(st["accent"])
+                for width, alpha in ((em * 0.5, 40), (em * 0.3, 70), (em * 0.12, 160)) if j == act else ((em * 0.08, 110),):
+                    glow.setAlpha(alpha)
+                    p.strokePath(path, QPen(glow, width * u, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+                if j != act:
+                    color.setAlpha(210)
+            elif stroke:
+                p.strokePath(path, QPen(QColor(0, 0, 0, color.alpha()), stroke * u, Qt.SolidLine,
                                         Qt.RoundCap, Qt.RoundJoin))
             p.fillPath(path, color)
             p.restore()
+        for png, x, y, size, a, b in subs.emoji_items(pr, W, H, subs.qt_measure):
+            if a <= self.t < b:
+                img = self._emoji.get(png)
+                if img is None:
+                    img = self._emoji[png] = QImage(png)
+                p.drawImage(QRectF(x, y, size, size), img)
         p.restore()
         bx, by, bw, bh = box
         self._sub_rect = QRectF(rect.x() + bx * k, rect.y() + by * k, bw * k, bh * k).adjusted(-8, -8, 8, 8)
@@ -279,8 +302,8 @@ class Timeline(QWidget):
         rv, rs = self._rows()
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(C.surface))
-        p.drawRoundedRect(rv, 6, 6)
-        p.drawRoundedRect(rs, 6, 6)
+        p.drawRoundedRect(rv, 3, 3)
+        p.drawRoundedRect(rs, 3, 3)
         if not self.duration:
             return
         p.setClipRect(QRectF(self.PAD, 0, self.width() - 2 * self.PAD, self.height()))
@@ -303,15 +326,15 @@ class Timeline(QWidget):
                 if removed:
                     p.setPen(Qt.NoPen)
                     p.setBrush(QBrush(QColor(C.line2), Qt.BDiagPattern))
-                    p.drawRoundedRect(r, 4, 4)
+                    p.drawRoundedRect(r, 2, 2)
                 else:
                     p.setPen(Qt.NoPen)
                     p.setBrush(QColor(242, 84, 45, 70))
-                    p.drawRoundedRect(r, 4, 4)
+                    p.drawRoundedRect(r, 2, 2)
                 if self.sel_seg and abs(self.sel_seg[0] - a) < 1e-6 and abs(self.sel_seg[1] - b) < 1e-6:
                     p.setPen(QPen(QColor(C.accent), 2))
                     p.setBrush(Qt.NoBrush)
-                    p.drawRoundedRect(r.adjusted(1, 1, -1, -1), 4, 4)
+                    p.drawRoundedRect(r.adjusted(1, 1, -1, -1), 2, 2)
             p.setPen(QPen(QColor(C.t1), 2))
             for s in self.project.splits:
                 x = self._x(s)
@@ -325,7 +348,7 @@ class Timeline(QWidget):
                 continue
             p.setPen(QPen(QColor(C.accent), 1.5) if n == self.sel_cue else Qt.NoPen)
             p.setBrush(QColor(C.hover) if n != self.sel_cue else QColor(C.raised))
-            p.drawRoundedRect(r, 4, 4)
+            p.drawRoundedRect(r, 2, 2)
             if r.width() > 18:
                 text = " ".join(self.project.words[i].t for i in c.words)
                 p.setPen(QColor(C.t1))
@@ -547,6 +570,9 @@ class MontageWindow(QWidget):
             self._still = QTimer(self, singleShot=True, interval=120)
             self._still.timeout.connect(self._load_still)
             QTimer.singleShot(0, lambda: self._duration(int((media_duration(path) or 0) * 1000)))
+        from .glass import GlassButton
+        for b in self.findChildren(GlassButton):           # « règle anti-IA » de Tom : coins presque droits
+            b.setProperty("radius", 5)
         self.preview.src_size = video_size(path)
         self._undo, self._redo, self._last_push = [self.project.snapshot()], [], 0.0
         self._refresh_subs()
@@ -601,10 +627,23 @@ class MontageWindow(QWidget):
         self.color_btn.clicked.connect(self._pick_color)
         r.addWidget(self.color_btn)
         v.addLayout(r)
+        self.font_sel = Select([("Police du style", "")] + [(f["label"], k) for k, f in subs.FONT_SET.items()],
+                               self.project.font, 320)
+        self.font_sel.setToolTip("Police")
+        self.font_sel.currentIndexChanged.connect(lambda: self._set("font", self.font_sel.currentData()))
+        v.addWidget(self.font_sel)
         self.case_sel = Select([(t, k) for k, t in subs.CASES.items()], self.project.case, 320)
         self.case_sel.setToolTip("Majuscules")
         self.case_sel.currentIndexChanged.connect(self._case_changed)
         v.addWidget(self.case_sel)
+        re_ = QHBoxLayout()
+        re_.addWidget(label("Émojis automatiques", "muted"))
+        re_.addStretch()
+        self.emoji_toggle = Toggle(self.project.emoji)
+        self.emoji_toggle.setToolTip("Un émoji au-dessus de la phrase quand un mot clé est dit (argent, feu, voiture…)")
+        self.emoji_toggle.toggled.connect(self._emoji_changed)
+        re_.addWidget(self.emoji_toggle)
+        v.addLayout(re_)
 
         v.addWidget(label("Double-clic sur une phrase pour la corriger", "faint"))
         self.list = QListWidget()
@@ -758,7 +797,7 @@ class MontageWindow(QWidget):
 
     def _sync_controls(self):
         v = self._cur_view()
-        for w, val in ((self.style_sel, v.style), (self.case_sel, v.case)):
+        for w, val in ((self.style_sel, v.style), (self.case_sel, v.case), (self.font_sel, v.font)):
             w.blockSignals(True)
             w.set_data(val)
             w.blockSignals(False)
@@ -766,6 +805,14 @@ class MontageWindow(QWidget):
         self.size_sl.setValue(int(v.size * 100))
         self.size_sl.blockSignals(False)
         self._update_color_btn()
+        self.emoji_toggle.blockSignals(True)
+        self.emoji_toggle.setChecked(self.project.emoji)
+        self.emoji_toggle.blockSignals(False)
+
+    def _emoji_changed(self, on):
+        self.project.emoji = on
+        self.preview.update()
+        self._touched()
 
     def _all_changed(self, on):
         self.preview.apply_all = on
@@ -786,7 +833,7 @@ class MontageWindow(QWidget):
             self._set("accent", c.name())
 
     def _update_color_btn(self):
-        self.color_btn.setStyleSheet(f"background: {self._cur_view().st()['accent']}; border-radius: 15px;")
+        self.color_btn.setStyleSheet(f"background: {self._cur_view().st()['accent']}; border-radius: 4px;")
 
     def _show_changed(self, on):
         self.preview.show_subs = on
@@ -1019,12 +1066,15 @@ class MontageWindow(QWidget):
             self.player.pause()
         keep = self.project.keep(self.bar.duration)
         box = self.preview.box() if self.preview.tiktok else None
-        ass = None
+        ass, overlays = None, []
         if self.preview.show_subs and self.project.words:
             w, h = (1080, 1920) if box else (self.preview.src_size or (0, 0))
             if w and h:
                 ass = subs.to_ass(self.project, w, h, subs.qt_measure, keep)
-        self.export = Export(self.path, keep, box, ass, subs.FONTS)
+                for png, x, y, size, a, b in subs.emoji_items(self.project, w, h, subs.qt_measure):
+                    for pa, pb in subs.pieces(a, b, keep):
+                        overlays.append((png, x, y, size, pa, pb))
+        self.export = Export(self.path, keep, box, ass, subs.FONTS, overlays=overlays[:60])
         self.export.progress.connect(lambda v: self.progress.set_value(v * 100))
         self.export.done.connect(self._done)
         self.export.failed.connect(lambda m: self._export_end(f"Échec : {m}"))

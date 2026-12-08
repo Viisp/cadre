@@ -10,12 +10,27 @@ from pathlib import Path
 from .config import ASSETS
 
 FONTS = ASSETS / "fonts"
-FONT_FILES = {900: "Montserrat-Black.ttf", 800: "Montserrat-ExtraBold.ttf"}
-FONT_NAMES = {900: "Montserrat Black", 800: "Montserrat ExtraBold"}
-# libass donne à la police une hauteur totale = (winAscent + winDescent) de Montserrat : 1109 + 453 pour 1000.
-# Pour obtenir la même taille de lettres que l'aperçu (taille « em »), la taille ASS est donc 1,562 fois plus grande.
-ASS_K = 1.562
-WIN_ASCENT = 1.109
+# Polices libres (OFL) livrées dans assets/fonts. libass donne à la police une hauteur totale = winAscent + winDescent :
+# pour obtenir la même taille de lettres que l'aperçu (taille « em »), la taille ASS est multipliée par k ;
+# asc = winAscent / em (place de la ligne de base sous le haut de la boîte libass). Valeurs lues dans les fichiers.
+FONT_SET = {
+    "montserrat": dict(label="Montserrat", files={900: ("Montserrat-Black.ttf", "Montserrat Black"),
+                                                  800: ("Montserrat-ExtraBold.ttf", "Montserrat ExtraBold")},
+                       k=1.562, asc=1.109),
+    "poppins": dict(label="Poppins", files={900: ("Poppins-Black.ttf", "Poppins Black"),
+                                            800: ("Poppins-ExtraBold.ttf", "Poppins ExtraBold")}, k=1.762, asc=1.135),
+    "anton": dict(label="Anton (étroite)", files={0: ("Anton-Regular.ttf", "Anton")}, k=1.733, asc=1.404),
+    "bebas": dict(label="Bebas Neue (capitales)", files={0: ("BebasNeue-Regular.ttf", "Bebas Neue")}, k=1.3, asc=0.95),
+    "bangers": dict(label="Bangers (BD)", files={0: ("Bangers-Regular.ttf", "Bangers")}, k=1.757, asc=1.401),
+}
+
+
+def font_of(font, weight):
+    """(fichier, nom de famille, k, asc) pour une police et une graisse."""
+    f = FONT_SET.get(font) or FONT_SET["montserrat"]
+    files = f["files"]
+    file, name = files.get(weight) or files.get(900) or next(iter(files.values()))
+    return file, name, f["k"], f["asc"]
 
 # Les 4 modèles de Tom (D:\Claude\shorts-robrun\styles), pensés pour une vidéo 1080 x 1920.
 STYLES = {
@@ -27,7 +42,16 @@ STYLES = {
                        stroke=0, max_chars=30, max_words=5, bar=15, upcoming=0.7),
     "documentary": dict(label="Documentaire", mode="documentary", accent="#C8F53C", size=48, y=1240, width=780,
                         weight=800, stroke=0, max_chars=44, max_words=8, box=(12, 12, 12, 0.62)),
+    # styles faits pour Cadre (vidéos de tous les jours, pas que des jeux) : mots clés en couleur, mot dit animé
+    "pop": dict(label="Pop (mot qui saute)", mode="pop", font="montserrat", accent="#FFE14D", key="#4ADE80", size=78,
+                y=1180, width=860, weight=900, stroke=10, max_chars=20, max_words=3),
+    "box": dict(label="Encadré (mot sur fond)", mode="box", font="poppins", accent="#F2542D", key="#FFE14D", size=64,
+                y=1200, width=860, weight=900, stroke=0, max_chars=24, max_words=4, space=1.5),
+    "neon": dict(label="Néon (lueur)", mode="neon", font="anton", accent="#22D3EE", key="#F472B6", size=88, y=1180,
+                 width=860, weight=900, stroke=3, max_chars=18, max_words=3, upper=True),
 }
+for _s in STYLES.values():
+    _s.setdefault("font", "montserrat")
 DEFAULT_STYLE = "rob-run"
 CASES = {"asis": "Comme dit", "first": "Majuscule au début", "words": "Majuscule à chaque mot",
          "upper": "TOUT EN MAJUSCULES", "lower": "tout en minuscules"}
@@ -58,6 +82,8 @@ class Project:
     size: float = 1.0            # multiplicateur de taille
     accent: str = ""             # vide = couleur du modèle
     pos: list = None             # [x, y] centre du bloc, en fraction de l'image ; None = place du modèle
+    font: str = ""               # vide = police du style
+    emoji: bool = True           # émojis automatiques au-dessus des phrases (mots clés)
     case: str = "asis"         # asis | first | words | upper | lower (voir CASES)
     splits: list = field(default_factory=list)     # coups de ciseau (s)
     removed: list = field(default_factory=list)    # morceaux de vidéo enlevés [[début, fin], …]
@@ -101,7 +127,7 @@ class Project:
         return [(a, b) for a, b in out if b - a > 0.02]
 
     # ---------- annuler (Ctrl+Z) ----------
-    FIELDS = ("style", "size", "accent", "pos", "case", "splits", "removed")
+    FIELDS = ("style", "size", "accent", "pos", "case", "font", "emoji", "splits", "removed")
 
     def snapshot(self):
         return copy.deepcopy(([(w.t, w.s, w.e, w.o) for w in self.words], [getattr(self, f) for f in self.FIELDS]))
@@ -120,7 +146,7 @@ class Project:
 
     def save(self, video):
         d = dict(words=[[w.t, round(w.s, 3), round(w.e, 3)] + ([w.o] if w.o else []) for w in self.words], style=self.style, size=self.size,
-                 accent=self.accent, pos=self.pos, case=self.case,
+                 accent=self.accent, pos=self.pos, case=self.case, font=self.font, emoji=self.emoji,
                  splits=self.splits, removed=self.removed)
         self.path_for(video).write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
 
@@ -137,6 +163,8 @@ class Project:
             pr.accent = d.get("accent", "")
             pr.pos = d.get("pos")
             pr.case = d.get("case") if d.get("case") in CASES else ("upper" if d.get("upper") else "asis")
+            pr.font = d.get("font", "") if d.get("font", "") in FONT_SET or not d.get("font") else ""
+            pr.emoji = bool(d.get("emoji", True))
             pr.splits = [float(x) for x in d.get("splits", [])]
             pr.removed = [[float(a), float(b)] for a, b in d.get("removed", [])]
             return pr
@@ -148,13 +176,15 @@ class Project:
         s = dict(STYLES[self.style])
         if self.accent:
             s["accent"] = self.accent
+        if self.font:
+            s["font"] = self.font
         return s
 
     def cues(self, style=None):
         return group(self, style)
 
     # ---------- réglages par phrase (« Appliquer à toutes » décoché, comme CapCut) ----------
-    OVERRIDES = ("style", "size", "accent", "case", "pos")
+    OVERRIDES = ("style", "size", "accent", "case", "pos", "font")
 
     def view(self, o):
         """Réglages vus par une phrase : ceux de la vidéo, remplacés par ceux de la phrase."""
@@ -346,9 +376,9 @@ def layout(project, cue, w, h, measure):
     st = project.st()
     k = scale_for(w, h)
     em = st["size"] * k * project.size
-    weight = st["weight"]
+    weight = (st["font"], st["weight"])
     limit = st["width"] * k * max(1.0, project.size)
-    space = measure(" ", em, weight)
+    space = measure(" ", em, weight) * st.get("space", 1.0)
     texts = [(i, shown(project, project.words[i].t, k == 0)) for k, i in enumerate(cue.words)]
     lines, cur, cur_w = [], [], 0.0
     for i, t in texts:
@@ -367,7 +397,7 @@ def layout(project, cue, w, h, measure):
     placed = []
     for n, (items, lw) in enumerate(lines):
         x = cx - lw / 2
-        base = top + n * lh + em * 0.86            # ligne de base : la hauteur des capitales (~0,7 em) centrée dans la ligne
+        base = top + n * lh + em * (0.86 + (cap_of(st["font"]) - 0.7) / 2)   # capitales centrées dans la ligne
         for i, t, tw in items:
             placed.append(Placed(i, t, x, base, tw))
             x += tw + space
@@ -384,7 +414,7 @@ def shown(project, t, first=False):
     if not t.endswith("..."):
         t = re.sub(r"[,.;:]+$", "", t) or t
     c = project.case
-    if c == "upper":
+    if c == "upper" or (c == "asis" and project.st().get("upper")):
         return t.upper()
     if c == "lower":
         return t.lower()
@@ -427,9 +457,10 @@ def to_ass(project, w, h, measure, keep):
         "Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, "
         "MarginR, MarginV, Encoding",
     ]
-    for wt, name in FONT_NAMES.items():
-        head.append(f"Style: W{wt},{name},100,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,0,0,"
-                    "7,0,0,0,1")
+    for fk, f in FONT_SET.items():
+        for wt, (_file, name) in f["files"].items():
+            head.append(f"Style: {fk}{wt},{name},100,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,"
+                        "1,0,0,7,0,0,0,1")
     head += ["", "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"]
     ev = []
     white = ass_color("#FFFFFF")
@@ -443,50 +474,136 @@ def to_ass(project, w, h, measure, keep):
         placed, em, box = layout(project, cue, w, h, measure)
         view = project.cue_view(cue)
         st = view.st()
-        cur["sname"] = f"W{st['weight']}"
+        _file, _name, fk_, asc = font_of(st["font"], st["weight"])
+        wt = st["weight"] if st["weight"] in FONT_SET.get(st["font"], FONT_SET["montserrat"])["files"] else \
+            next(iter(FONT_SET.get(st["font"], FONT_SET["montserrat"])["files"]))
+        cur["sname"] = f"{st['font'] if st['font'] in FONT_SET else 'montserrat'}{wt}"
         accent = ass_color(st["accent"])
-        fs = em * ASS_K
-        bord = st["stroke"] * view.size * scale_for(w, h) / 2
+        key = ass_color(st["key"]) if st.get("key") else white
+        fs = em * fk_
+        sc = view.size * scale_for(w, h)
+        bord = st["stroke"] * sc / 2
 
-        def word_tags(p, color, extra=""):
-            return (f"\\an7\\pos({p.x:.1f},{p.base - em * WIN_ASCENT:.1f})\\fs{fs:.1f}\\bord{bord:.1f}\\shad0"
+        def word_tags(p, color, extra="", center=False):
+            if center:          # \an5 : même place qu'en \an7, mais un agrandissement part du centre du mot
+                return (f"\\an5\\pos({p.x + p.w / 2:.1f},{p.base - em * asc + fs / 2:.1f})\\fs{fs:.1f}"
+                        f"\\bord{bord:.1f}\\shad0\\1c{color}\\3c&H000000&{extra}")
+            return (f"\\an7\\pos({p.x:.1f},{p.base - em * asc:.1f})\\fs{fs:.1f}\\bord{bord:.1f}\\shad0"
                     f"\\1c{color}\\3c&H000000&{extra}")
+
+        def base_color(p):
+            return key if st.get("key") and is_key(project.words[p.i].t) else white
 
         mode = st["mode"]
         if mode == "documentary":
             bx, by, bw, bh = box
             r, g, b, a = st["box"]
             add(0, cue.start, cue.end, f"\\an7\\pos({bx:.1f},{by:.1f})\\p1\\bord0\\shad0\\1c{ass_color(f'#{r:02x}{g:02x}{b:02x}')}"
-                f"\\1a{ass_alpha(a)}", f"m 0 0 l {bw:.1f} 0 {bw:.1f} {bh:.1f} 0 {bh:.1f}")
+                f"\\1a{ass_alpha(a)}", rect_path(bw, bh))
             for p in placed:
                 add(1, cue.start, cue.end, word_tags(p, white), p.text)
             continue
         if mode == "one-word":
             sh = max(1.0, em * 0.05)
             for p in placed:
-                y = p.base - em * WIN_ASCENT
+                y = p.base - em * asc
                 add(1, cue.start, cue.end, f"\\an7\\move({p.x:.1f},{y + em * 0.22:.1f},{p.x:.1f},{y:.1f},0,120)"
                     f"\\fs{fs:.1f}\\bord{bord:.1f}\\shad{sh:.1f}\\4c&H000000&\\4a&H60&\\1c{white}\\3c&H000000&"
                     f"\\alpha&HFF&\\t(0,120,\\alpha&H00&)", p.text)
             continue
-        # karaoke (Rob Run) et souligné : un état par mot dit
+        # un état par mot dit
         times = [project.words[i].s for i in cue.words]
         times[0] = cue.start
+        sh = max(1.0, em * 0.06)
         for k in range(len(placed)):
             a = times[k]
             b = times[k + 1] if k + 1 < len(placed) else cue.end
             for j, p in enumerate(placed):
                 if mode == "karaoke":
                     add(1, a, b, word_tags(p, accent if j == k else white), p.text)
-                else:
+                elif mode == "underlined":
                     extra = "" if j <= k else f"\\1a{ass_alpha(st['upcoming'])}\\3a{ass_alpha(st['upcoming'])}"
                     add(1, a, b, word_tags(p, white, extra), p.text)
+                elif mode == "pop":             # le mot dit grossit d'un coup puis se pose, en couleur
+                    if j == k:
+                        add(2, a, b, word_tags(p, accent, "\\fscx122\\fscy122\\t(0,110,\\fscx100\\fscy100)",
+                                               center=True), p.text)
+                    else:
+                        add(1, a, b, word_tags(p, base_color(p)), p.text)
+                elif mode == "box":             # le mot dit sur un fond de couleur (coins presque droits)
+                    color = white if j == k else base_color(p)
+                    add(1, a, b, word_tags(p, color, f"\\shad{sh:.1f}\\4c&H000000&\\4a&H70&" if j != k else ""),
+                        p.text)
+                elif mode == "neon":            # contour lumineux ; le mot dit brille plus fort
+                    glow = ass_color(st["accent"])
+                    if j == k:
+                        add(0, a, b, word_tags(p, glow, f"\\bord{bord * 4:.1f}\\3c{glow}\\blur{em * 0.18:.1f}"
+                                                        "\\1a&HFF&"), p.text)
+                        add(2, a, b, word_tags(p, white, f"\\3c{glow}\\blur{em * 0.03:.1f}"
+                                                         "\\fscx112\\fscy112\\t(0,120,\\fscx104\\fscy104)",
+                                               center=True), p.text)
+                    else:
+                        add(1, a, b, word_tags(p, base_color(p), f"\\3c{glow}\\3a&H50&\\blur{em * 0.035:.1f}"),
+                            p.text)
             if mode == "underlined":
                 p = placed[k]
-                bh = st["bar"] * view.size * scale_for(w, h)
+                bh = st["bar"] * sc
                 add(0, a, b, f"\\an7\\pos({p.x:.1f},{p.base + em * 0.12:.1f})\\p1\\bord0\\shad0\\1c{accent}"
-                    f"\\fscx0\\t(0,200,\\fscx100)", f"m 0 0 l {p.w:.1f} 0 {p.w:.1f} {bh:.1f} 0 {bh:.1f}")
+                    f"\\fscx0\\t(0,200,\\fscx100)", rect_path(p.w, bh))
+            if mode == "box":
+                p = placed[k]
+                padx, pady = em * 0.1, em * 0.08
+                top = p.base - em * cap_of(st["font"]) - pady
+                add(0, a, b, f"\\an7\\pos({p.x - padx:.1f},{top:.1f})\\p1\\bord0\\shad0\\1c{accent}",
+                    rect_path(p.w + 2 * padx, em * cap_of(st["font"]) + 2 * pady + em * 0.06, em * 0.04))
     return "\n".join(head + ev) + "\n"
+
+
+def rect_path(w, h, r=0.0):
+    """Rectangle en dessin ASS ; r : petit rayon de coin (Tom : pas de « bulles »)."""
+    if r <= 0:
+        return f"m 0 0 l {w:.1f} 0 {w:.1f} {h:.1f} 0 {h:.1f}"
+    c = r * 0.45
+    return (f"m {r:.1f} 0 l {w - r:.1f} 0 b {w - c:.1f} 0 {w:.1f} {c:.1f} {w:.1f} {r:.1f} l {w:.1f} {h - r:.1f} "
+            f"b {w:.1f} {h - c:.1f} {w - c:.1f} {h:.1f} {w - r:.1f} {h:.1f} l {r:.1f} {h:.1f} "
+            f"b {c:.1f} {h:.1f} 0 {h - c:.1f} 0 {h - r:.1f} l 0 {r:.1f} b 0 {c:.1f} {c:.1f} 0 {r:.1f} 0")
+
+
+CAP = {"montserrat": 0.70, "poppins": 0.71, "anton": 0.86, "bebas": 0.70, "bangers": 0.72}
+
+
+def cap_of(font):
+    return CAP.get(font, 0.7)
+
+
+def is_key(word):
+    """Mot clé mis en couleur : un mot qui a un émoji, un nombre, ou un mot long."""
+    from .emojis import match, plain
+    w = plain(word)
+    return bool(match(word)) or any(ch.isdigit() for ch in w) or len(w) >= 8
+
+
+EMOJI_DIR = ASSETS / "emoji"
+
+
+def emoji_items(project, w, h, measure):
+    """Émojis à afficher : [(fichier png, x, y, taille, début, fin)] en pixels de la vidéo finale et en temps de la
+    vidéo d'origine. Posé au-dessus de la phrase, il apparaît quand le mot clé est dit."""
+    if not project.emoji or not project.words:
+        return []
+    from .emojis import pick
+    cues = project.cues()
+    out = []
+    for n, (code, i) in pick(project, cues).items():
+        cue = cues[n]
+        if project.cue_view(cue).st()["mode"] == "documentary":
+            continue
+        _placed, em, box = layout(project, cue, w, h, measure)
+        size = em * 1.25
+        bx, by, bw, _bh = box
+        out.append((str(EMOJI_DIR / f"{code}.png"), bx + bw / 2 - size / 2, by - size - em * 0.1, size,
+                    project.words[i].s, cue.end))
+    return out
 
 
 def srt_time(t):
@@ -511,24 +628,29 @@ def to_srt(project, keep):
 _qt = {}
 
 
-def qt_font(weight):
-    """Police Montserrat chargée depuis assets/fonts, en taille 100 px (on met à l'échelle ensuite)."""
+def qt_font(spec):
+    """Police chargée depuis assets/fonts, en taille 100 px (on met à l'échelle ensuite). spec = (police, graisse)."""
     from PySide6.QtGui import QFont, QFontDatabase
-    if weight not in _qt:
-        fid = QFontDatabase.addApplicationFont(str(FONTS / FONT_FILES[weight]))
+    if isinstance(spec, int):
+        spec = ("montserrat", spec)
+    font, weight = spec
+    if spec not in _qt:
+        file, name, _k, _a = font_of(font, weight)
+        fid = QFontDatabase.addApplicationFont(str(FONTS / file))
         fams = QFontDatabase.applicationFontFamilies(fid) if fid >= 0 else []
         f = QFont(fams[0] if fams else "Arial")
         f.setPixelSize(100)
-        f.setWeight(QFont.Weight(weight))
+        if len((FONT_SET.get(font) or FONT_SET["montserrat"])["files"]) > 1:
+            f.setWeight(QFont.Weight(weight))
         f.setKerning(True)
         f.setHintingPreference(QFont.PreferNoHinting)
-        _qt[weight] = f
-    return _qt[weight]
+        _qt[spec] = f
+    return _qt[spec]
 
 
-def qt_measure(text, em, weight):
+def qt_measure(text, em, spec):
     from PySide6.QtGui import QFontMetricsF
-    key = ("fm", weight)
+    key = ("fm", spec)
     if key not in _qt:
-        _qt[key] = QFontMetricsF(qt_font(weight))
+        _qt[key] = QFontMetricsF(qt_font(spec))
     return _qt[key].horizontalAdvance(text) * em / 100
