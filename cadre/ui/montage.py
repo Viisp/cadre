@@ -447,6 +447,7 @@ class Timeline(QWidget):
 # ====================================================================== fenêtre
 class MontageWindow(QWidget):
     exported = Signal(str)
+    open_requested = Signal(str)      # « Ouvrir une autre vidéo »
 
     def __init__(self, path):
         super().__init__(None, Qt.Window)
@@ -472,6 +473,10 @@ class MontageWindow(QWidget):
         head = QHBoxLayout()
         head.addWidget(label("Montage", "h1"))
         head.addStretch()
+        other = button("Ouvrir une vidéo", "secondary", compact=True, icon="folder")
+        other.setToolTip("Monter une autre vidéo de ton PC")
+        other.clicked.connect(self._open_other)
+        head.addWidget(other)
         self.mode = Segmented([("full", "Original"), ("tiktok", "TikTok 9:16")], "full")
         self.mode_key = "full"
         self.mode.changed.connect(self._mode_changed)
@@ -576,6 +581,12 @@ class MontageWindow(QWidget):
         self.preview.src_size = video_size(path)
         self._undo, self._redo, self._last_push = [self.project.snapshot()], [], 0.0
         self._refresh_subs()
+
+    def _open_other(self):
+        from .pages import pick_video
+        path = pick_video(self, str(Path(self.path).parent))
+        if path:
+            self.open_requested.emit(path)
 
     # ---------- panneau des sous-titres ----------
     def _side(self):

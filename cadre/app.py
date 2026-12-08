@@ -278,6 +278,7 @@ def run():
             montages[path] = ed
             ed.destroyed.connect(lambda: montages.pop(path, None))
             ed.exported.connect(lambda _p: win.history.refresh() if win.isVisible() else None)
+            ed.open_requested.connect(open_montage)
             ed.show()
         ed.raise_()
         ed.activateWindow()

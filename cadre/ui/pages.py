@@ -125,6 +125,14 @@ class Shot(QFrame):
         self.thumb.setPixmap(pm)
 
 
+VIDEO_FILTER = "Vidéos (*.mp4 *.mov *.mkv *.avi *.webm *.m4v *.wmv *.flv *.ts *.mts)"
+
+
+def pick_video(parent, folder=""):
+    path, _ = QFileDialog.getOpenFileName(parent, "Choisir une vidéo à monter", folder, VIDEO_FILTER)
+    return path
+
+
 class HistoryPage(QWidget):
     capture_requested = Signal()
     montage_requested = Signal(str)
@@ -140,13 +148,27 @@ class HistoryPage(QWidget):
         self.pool = QThreadPool.globalInstance()
         self.cap_btn = button("Capturer", "primary", icon="scan")
         self.cap_btn.clicked.connect(self.capture_requested.emit)
-        w, self.lay, self.scroll = page("Historique", "Tes captures, de la plus récente à la plus ancienne.", self.cap_btn)
+        open_btn = button("Monter une vidéo", "secondary", icon="scissors")
+        open_btn.setToolTip("Ouvre n'importe quelle vidéo de ton PC dans le Montage (couper, sous-titres, TikTok)")
+        open_btn.clicked.connect(self._open_video)
+        actions = QWidget()
+        al = QHBoxLayout(actions)
+        al.setContentsMargins(0, 0, 0, 0)
+        al.setSpacing(8)
+        al.addWidget(open_btn)
+        al.addWidget(self.cap_btn)
+        w, self.lay, self.scroll = page("Historique", "Tes captures, de la plus récente à la plus ancienne.", actions)
         QVBoxLayout(self).addWidget(w)
         self.layout().setContentsMargins(0, 0, 0, 0)
         self.holder = QVBoxLayout()
         self.holder.setSpacing(10)
         self.lay.addLayout(self.holder)
         self.lay.addStretch()
+
+    def _open_video(self):
+        path = pick_video(self, self.cfg["folder"])
+        if path:
+            self.montage_requested.emit(path)
 
     def set_hotkey_text(self, text):
         self.hotkey_text = text
