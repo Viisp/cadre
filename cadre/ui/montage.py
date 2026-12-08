@@ -197,6 +197,11 @@ class Preview(QWidget):
                     p.strokePath(path, QPen(glow, width * u, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
                 if j != act:
                     color.setAlpha(210)
+            elif st.get("glow") and not stroke:               # ombre douce (approchée du flou de l'export)
+                for width, alpha in ((em * 0.22, 35), (em * 0.13, 55), (em * 0.06, 80)):
+                    p.strokePath(path.translated(em * 0.02 * u, em * 0.03 * u),
+                                 QPen(QColor(0, 0, 0, int(alpha * color.alphaF())), width * u, Qt.SolidLine,
+                                      Qt.RoundCap, Qt.RoundJoin))
             elif stroke:
                 oc = QColor(out_c)
                 oc.setAlpha(color.alpha())

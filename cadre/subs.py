@@ -50,6 +50,9 @@ STYLES = {
     "neon": dict(label="Néon (lueur)", mode="neon", font="anton", accent="#22D3EE", key="#F472B6", size=88, y=1180,
                  width=860, weight=900, stroke=3, max_chars=18, max_words=3, upper=True),
     # inspirés des styles les plus vus sur TikTok / Reels / Shorts (recherche déc. 2026), recréés pour Cadre
+    "viral": dict(label="Viral (blanc, ombre douce)", mode="pop", font="montserrat", accent="#FFFFFF", size=92,
+                  y=1120, width=900, weight=900, stroke=0, glow=True, max_chars=16, max_words=2, upper=True,
+                  emoji_below=True, emoji_size=1.7),
     "impact": dict(label="Impact (jaune et vert)", mode="pop", font="montserrat", accent="#FFE600", key="#22C55E",
                    size=84, y=1180, width=880, weight=900, stroke=14, max_chars=16, max_words=2, upper=True),
     "titre": dict(label="Gros titre (BD)", mode="pop", font="bangers", accent="#FF3B30", key="#FFE14D", size=96,
@@ -524,6 +527,9 @@ def to_ass(project, w, h, measure, keep):
         key = ass_color(st["key"]) if st.get("key") else white
         look = (f"\\fsp{st['spacing'] * scale_for(w, h):.1f}" if st.get("spacing") else "") + \
             ("\\i1" if st.get("italic") else "")
+        if st.get("glow") and not st["stroke"]:       # ombre douce tout autour, sans contour dur
+            look += (f"\\bord{em * 0.06:.1f}\\3c&H000000&\\3a&H50&\\blur{em * 0.09:.1f}"
+                     f"\\shad{em * 0.035:.1f}\\4c&H000000&\\4a&H70&")
         fs = em * fk_
         sc = view.size * scale_for(w, h)
         bord = st["stroke"] * sc / 2
@@ -662,10 +668,11 @@ def emoji_items(project, w, h, measure):
         if project.cue_view(cue).st()["mode"] == "documentary":
             continue
         _placed, em, box = layout(project, cue, w, h, measure)
-        size = em * 1.25
-        bx, by, bw, _bh = box
-        out.append((str(EMOJI_DIR / f"{code}.png"), bx + bw / 2 - size / 2, by - size - em * 0.1, size,
-                    project.words[i].s, cue.end))
+        st = project.cue_view(cue).st()
+        size = em * st.get("emoji_size", 1.25)
+        bx, by, bw, bh = box
+        y = by + bh + em * 0.1 if st.get("emoji_below") else by - size - em * 0.1
+        out.append((str(EMOJI_DIR / f"{code}.png"), bx + bw / 2 - size / 2, y, size, project.words[i].s, cue.end))
     return out
 
 
