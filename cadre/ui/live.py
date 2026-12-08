@@ -364,8 +364,8 @@ class LiveToolbar(QFrame):
     fade = Signal(bool)
     closed = Signal()
 
-    DEFS = [("pen", "pen", "Crayon"), ("highlight", "highlight", "Surligneur"), ("arrow", "arrow", "Flèche (Maj : droite)"),
-            ("rect", "rect", "Rectangle (Maj : carré)"), ("ellipse", "ellipse", "Cercle, pour entourer"), ("text", "text", "Texte"),
+    DEFS = [("pen", "pen", "Crayon"), ("highlight", "highlight", "Surligneur"), ("arrow", "arrow", "Flèche (Shift : droite)"),
+            ("rect", "rect", "Rectangle (Shift : carré)"), ("ellipse", "ellipse", "Cercle"), ("text", "text", "Texte"),
             ("step", "step", "Numéro")]
 
     def __init__(self, color, width):
@@ -375,7 +375,7 @@ class LiveToolbar(QFrame):
         lay = QHBoxLayout(self)
         lay.setContentsMargins(6, 5, 6, 5)
         lay.setSpacing(2)
-        self.mode = self._button("pointer", "Utiliser tes applications (les dessins restent affichés)", checkable=True)
+        self.mode = self._button("pointer", "Souris libre (dessins gardés)", checkable=True)
         self.mode.toggled.connect(self.interact.emit)
         lay.addWidget(self.mode)
         lay.addWidget(sep(True))
@@ -387,9 +387,9 @@ class LiveToolbar(QFrame):
             self.tools[key] = b
         self.tools["pen"].setChecked(True)
         lay.addWidget(sep(True))
-        self.zoom_btn = self._button("lens", "Loupe : clique là où zoomer, reclique pour dézoomer. Molette pour régler. Partout : clic molette pour zoomer", checkable=True)
+        self.zoom_btn = self._button("lens", "Zoom : clic pour zoomer, molette pour régler", checkable=True)
         self.zoom_btn.toggled.connect(self.zoom.emit)
-        self.fade_btn = self._button("clock", "Les traits s'effacent seuls au bout de 3 s", checkable=True)
+        self.fade_btn = self._button("clock", "Traits effacés après 3 s", checkable=True)
         self.fade_btn.toggled.connect(self.fade.emit)
         lay.addWidget(self.zoom_btn)
         lay.addWidget(self.fade_btn)

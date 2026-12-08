@@ -133,7 +133,7 @@ class RecordBar(QFrame):
         self.info = QLabel("")
         self.info.setObjectName("faint")
         self.annot = button("Annoter", "secondary", compact=True, icon="pen")
-        self.annot.setToolTip("Dessiner, écrire, surligner et zoomer pendant que tu filmes")
+        self.annot.setToolTip("Dessiner et zoomer")
         self.annot.setFocusPolicy(Qt.NoFocus)
         self.annot.clicked.connect(self.annotate_requested.emit)
         self.stop = button("Arrêter", "primary", compact=True, icon="stop")
