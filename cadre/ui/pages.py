@@ -96,7 +96,7 @@ class Shot(QFrame):
         row.setSpacing(4)
         if is_video(entry.path) and on_montage:
             cut = button("", "ghost", compact=True, icon="scissors")
-            cut.setToolTip("Couper la vidéo, ou la mettre au format TikTok")
+            cut.setToolTip("Montage : couper, sous-titres, format TikTok")
             cut.clicked.connect(lambda: on_montage(entry.path))
             row.addWidget(cut)
         for tip, icon, fn in (("Copier le fichier vidéo" if is_video(entry.path) else "Copier l'image", "copy", self._copy),
@@ -477,7 +477,7 @@ class SettingsPage(QWidget):
         sounds.toggled.connect(lambda v: cfg.set("rec_sounds", v))
         montage = Toggle(cfg["rec_open_montage"])
         montage.toggled.connect(lambda v: cfg.set("rec_open_montage", v))
-        card4.add_row(Row("Couper après l'enregistrement", "Ouvre la fenêtre pour couper le début, la fin ou faire une version TikTok", montage))
+        card4.add_row(Row("Montage après l'enregistrement", "Ouvre la mini timeline : couper, ajouter des sous-titres, version TikTok", montage))
         card4.add_row(Row("Petits sons de début et de fin", "Un « ding » doux avant le démarrage et après l'arrêt, jamais dans la vidéo", sounds))
         self.enc_row = Row("Encodage", "Vérification en cours…")
         card4.add_row(self.enc_row)

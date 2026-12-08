@@ -1,8 +1,10 @@
-"""Mini montage : couper le début et la fin d'une vidéo, ou en faire une version verticale 9:16 pour TikTok.
+"""Mini montage : couper des morceaux d'une vidéo (ciseau), la mettre en 9:16 pour TikTok, incruster des sous-titres.
 Tout passe par le ffmpeg livré avec Cadre ; ce module ne contient que les commandes et leur exécution (sans interface)."""
 import os
 import re
+import shutil
 import subprocess
+import tempfile
 import threading
 from pathlib import Path
 
@@ -19,17 +21,26 @@ def even(n):
     return max(2, int(n) - int(n) % 2)
 
 
-def video_size(path):
-    """(largeur, hauteur) de la vidéo lues dans la sortie de `ffmpeg -i`, ou None."""
+def probe(path):
+    """Sortie texte de `ffmpeg -i` (description des pistes), ou ""."""
     ff = ffmpeg_path()
     if not ff:
-        return None
+        return ""
     try:
         r = subprocess.run([ff, "-hide_banner", "-i", path], capture_output=True, text=True, timeout=15,
                            creationflags=NO_WINDOW, encoding="utf-8", errors="replace")
     except (OSError, subprocess.TimeoutExpired):
-        return None
-    return parse_size(r.stderr)
+        return ""
+    return r.stderr
+
+
+def video_size(path):
+    """(largeur, hauteur) de la vidéo lues dans la sortie de `ffmpeg -i`, ou None."""
+    return parse_size(probe(path))
+
+
+def has_audio(path):
+    return bool(re.search(r"Stream #.*Audio:", probe(path)))
 
 
 def parse_size(text):
@@ -65,26 +76,39 @@ def _ts(t):
     return f"{max(0.0, t):.3f}"
 
 
-def trim_command(ff, src, start, end, dst, enc="libx264"):
-    """Copie coupée. Début à zéro : simple copie des données (instantané, aucune perte). Sinon la vidéo est réencodée
-    (rapide avec la carte NVIDIA) : une copie ne peut couper que sur une image clé, parfois plusieurs secondes avant."""
-    dur = _ts(end - start)
+def edit_command(ff, src, keep, dst, enc="libx264", box=None, ass=False, audio=True):
+    """Commande ffmpeg du montage. keep : parties gardées [(début, fin)] ; box : cadre 9:16 (x, y, w, h) à agrandir
+    en 1080x1920 ; ass : incruster subs.ass (dossier de travail de ffmpeg, polices dans ./fonts).
+    Une seule partie qui commence au début, sans recadrage ni sous-titres : simple copie (instantané, sans perte).
+    Sinon réencodage (rapide avec la carte NVIDIA) : une copie ne peut couper que sur une image clé."""
     base = [ff, "-hide_banner", "-y", "-nostats", "-progress", "pipe:1", "-loglevel", "error"]
-    if start <= COPY_TOLERANCE:
-        return base + ["-i", src, "-t", dur, "-map", "0", "-c", "copy", "-movflags", "+faststart", dst]
-    return base + ["-ss", _ts(start), "-i", src, "-t", dur, "-map", "0:v:0", "-map", "0:a?",
-                   *encoder_args(enc, "h264", "high"), "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
-                   "-movflags", "+faststart", dst]
-
-
-def tiktok_command(ff, src, start, end, box, dst, enc="libx264"):
-    """Version verticale 1080x1920 : le cadre `box` (x, y, w, h) choisi dans l'image, agrandi ou réduit à la taille TikTok."""
-    x, y, w, h = box
-    vf = f"crop={w}:{h}:{x}:{y},scale={TIKTOK_W}:{TIKTOK_H}:flags=lanczos,setsar=1"
-    return [ff, "-hide_banner", "-y", "-nostats", "-progress", "pipe:1", "-loglevel", "error",
-            "-ss", _ts(start), "-i", src, "-t", _ts(end - start), "-map", "0:v:0", "-map", "0:a?", "-vf", vf,
-            *encoder_args(enc, "h264", "high"), "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
-            "-movflags", "+faststart", dst]
+    enc_args = [*encoder_args(enc, "h264", "high"), "-pix_fmt", "yuv420p"]
+    aud = ["-c:a", "aac", "-b:a", "192k"] if audio else []
+    tail = ["-movflags", "+faststart", dst]
+    post = []
+    if box:
+        x, y, w, h = box
+        post.append(f"crop={w}:{h}:{x}:{y},scale={TIKTOK_W}:{TIKTOK_H}:flags=lanczos,setsar=1")
+    if ass:
+        post.append("subtitles=subs.ass:fontsdir=fonts")
+    if len(keep) == 1:
+        a, b = keep[0]
+        if a <= COPY_TOLERANCE and not post:
+            return base + ["-i", src, "-t", _ts(b - a), "-map", "0", "-c", "copy", "-movflags", "+faststart", dst]
+        vf = ["-vf", ",".join(post)] if post else []
+        return base + ["-ss", _ts(a), "-i", src, "-t", _ts(b - a), "-map", "0:v:0", "-map", "0:a?", *vf,
+                       *enc_args, *aud, *tail]
+    parts, labels = [], ""
+    for n, (a, b) in enumerate(keep):
+        parts.append(f"[0:v:0]trim=start={_ts(a)}:end={_ts(b)},setpts=PTS-STARTPTS[v{n}]")
+        labels += f"[v{n}]"
+        if audio:
+            parts.append(f"[0:a:0]atrim=start={_ts(a)}:end={_ts(b)},asetpts=PTS-STARTPTS[a{n}]")
+            labels += f"[a{n}]"
+    graph = ";".join(parts) + f";{labels}concat=n={len(keep)}:v=1:a={1 if audio else 0}[vc]" + (f"[ao]" if audio else "")
+    graph += ";[vc]" + (",".join(post) if post else "null") + "[vo]"
+    maps = ["-map", "[vo]"] + (["-map", "[ao]"] if audio else [])
+    return base + ["-i", src, "-filter_complex", graph, *maps, *enc_args, *aud, *tail]
 
 
 class Export(QObject):
@@ -93,9 +117,14 @@ class Export(QObject):
     done = Signal(str)
     failed = Signal(str)
 
-    def __init__(self, src, start, end, box=None):
+    def __init__(self, src, keep, box=None, ass=None, fonts=None, suffix=None):
+        """keep : parties gardées ; ass : texte du fichier de sous-titres ; fonts : dossier des polices."""
         super().__init__()
-        self.src, self.start_t, self.end_t, self.box = src, start, end, box
+        self.src, self.keep, self.box, self.ass, self.fonts = src, list(keep), box, ass, fonts
+        self.suffix = suffix or ("TikTok" if box else "sous-titres" if ass else "coupé")
+        self.total = max(0.1, sum(b - a for a, b in self.keep))
+        self.audio = has_audio(src)
+        self.cwd = None
         self.proc = None
         self.cancelled = False
 
@@ -107,19 +136,21 @@ class Export(QObject):
         threading.Thread(target=self._work, args=(ff,), daemon=True).start()
 
     def _command(self, ff, enc):
-        if self.box:
-            self.dst = out_path(self.src, "TikTok")
-            return tiktok_command(ff, self.src, self.start_t, self.end_t, self.box, self.dst, enc)
-        self.dst = out_path(self.src, "coupé")
-        return trim_command(ff, self.src, self.start_t, self.end_t, self.dst, enc)
+        if self.ass and self.cwd is None:            # sous-titres + polices dans un dossier de travail : chemins simples
+            self.cwd = tempfile.mkdtemp(prefix="cadre-st-")
+            Path(self.cwd, "subs.ass").write_text(self.ass, encoding="utf-8")
+            shutil.copytree(self.fonts, Path(self.cwd, "fonts"))
+        self.dst = out_path(self.src, self.suffix)
+        return edit_command(ff, self.src, self.keep, self.dst, enc, self.box, bool(self.ass), self.audio)
 
     def _attempt(self, cmd):
         log("montage : " + " ".join(f'"{a}"' if " " in a else a for a in cmd[1:]))
-        self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=NO_WINDOW)
+        self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=NO_WINDOW,
+                                     cwd=self.cwd)
         errors = []
         threading.Thread(target=lambda: errors.extend(l.decode("utf-8", "replace").strip() for l in self.proc.stderr),
                          daemon=True).start()
-        total = max(0.1, self.end_t - self.start_t)
+        total = self.total
         for raw in self.proc.stdout:
             line = raw.decode("ascii", "replace").strip()
             if line.startswith("out_time_us=") and line[12:].isdigit():
@@ -134,6 +165,8 @@ class Export(QObject):
             log(f"montage : échec avec {enc}, nouvel essai sur le processeur : {' '.join(errors)[-300:]}")
             self._remove()
             ok, errors = self._attempt(self._command(ff, "libx264"))
+        if self.cwd:
+            shutil.rmtree(self.cwd, ignore_errors=True)
         if self.cancelled:
             self._remove()
             return

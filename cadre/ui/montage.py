@@ -1,21 +1,34 @@
-"""Fenêtre « Couper la vidéo » : aperçu, barre avec deux poignées (début, fin), export coupé ou vertical pour TikTok."""
+"""Fenêtre « Montage » (ouverte après chaque film) : aperçu, mini timeline avec ciseau, sous-titres automatiques
+avec les styles de Tom, format TikTok 9:16, export."""
+import copy
 from pathlib import Path
 
-from PySide6.QtCore import QRectF, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QIcon, QImage, QKeySequence, QPainter, QPainterPath, QPen, QShortcut
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import (QBrush, QColor, QIcon, QImage, QKeySequence, QPainter, QPainterPath, QPen, QShortcut)
 try:                                                  # lecteur de Qt (image + son) ; sans lui, aperçu image par image via ffmpeg
     from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer, QVideoSink
 except ImportError:
     QMediaPlayer = None
-from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (QAbstractItemView, QColorDialog, QHBoxLayout, QListWidget, QListWidgetItem, QSlider,
+                               QVBoxLayout, QWidget)
 
-from .. import system
+from .. import subs, system
 from ..config import ASSETS, log
 from ..montage import Export, crop_box, video_size
 from ..recorder import media_duration, video_frame
 from . import icons
 from .theme import C
-from .widgets import Elided, Progress, Segmented, button, label
+from .widgets import Elided, Progress, Segmented, Select, Toggle, button, label
+
+LOCAL_QSS = f"""
+QListWidget {{ background: {C.surface}; border: 1px solid {C.line}; border-radius: 8px; padding: 4px; }}
+QListWidget::item {{ padding: 6px 6px; border-radius: 6px; color: {C.t1}; }}
+QListWidget::item:selected {{ background: {C.raised}; border: 1px solid {C.accent}; }}
+QListWidget QLineEdit {{ background: {C.bg}; border: 1px solid {C.accent}; border-radius: 4px; padding: 2px 4px; }}
+QSlider::groove:horizontal {{ height: 4px; background: {C.line2}; border-radius: 2px; }}
+QSlider::sub-page:horizontal {{ background: {C.accent}; border-radius: 2px; }}
+QSlider::handle:horizontal {{ background: {C.t1}; width: 14px; margin: -6px 0; border-radius: 7px; }}
+"""
 
 
 def fmt_time(s, tenths=False):
@@ -24,18 +37,26 @@ def fmt_time(s, tenths=False):
     return f"{int(m)}:{sec:04.1f}".replace(".", ",") if tenths else f"{int(m)}:{int(sec):02d}"
 
 
+# ====================================================================== aperçu
 class Preview(QWidget):
-    """Image en cours de la vidéo. En mode TikTok, un cadre 9:16 se déplace à la souris ; le reste est assombri."""
+    """Image en cours + sous-titres tels qu'ils sortiront. En mode TikTok, un cadre 9:16 se déplace à la souris.
+    Glisser les sous-titres les déplace (pour toute la vidéo)."""
     box_moved = Signal()
+    subs_moved = Signal()
 
     def __init__(self):
         super().__init__()
-        self.setMinimumSize(480, 270)
+        self.setMinimumSize(420, 300)
         self.image = QImage()
         self.src_size = None          # taille réelle de la vidéo (pixels)
         self.center = [0.5, 0.5]      # centre du cadre TikTok, en fraction de l'image
         self.tiktok = False
+        self.project = None
+        self.show_subs = True
+        self.t = 0.0
         self._drag = None
+        self._sub_rect = QRectF()     # zone des sous-titres affichés, en coordonnées de la fenêtre
+        self.setMouseTracking(True)
 
     def set_frame(self, img):
         self.image = img
@@ -59,9 +80,19 @@ class Preview(QWidget):
         k = t.width() / sw
         return QRectF(t.x() + x * k, t.y() + y * k, w * k, h * k)
 
+    def out_frame(self):
+        """(rectangle de la vidéo finale dans la fenêtre, largeur, hauteur de la vidéo finale)."""
+        t = self._target()
+        if t.isEmpty() or not self.src_size:
+            return QRectF(), 0, 0
+        if self.tiktok:
+            return self._box_rect(t), 1080, 1920
+        return t, self.src_size[0], self.src_size[1]
+
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.SmoothPixmapTransform)
+        p.setRenderHint(QPainter.Antialiasing)
         p.fillRect(self.rect(), QColor("#000000"))
         t = self._target()
         if not self.image.isNull() and not t.isEmpty():
@@ -73,40 +104,109 @@ class Preview(QWidget):
             inner = QPainterPath()
             inner.addRect(r)
             p.fillPath(shade.subtracted(inner), QColor(0, 0, 0, 160))
-            p.setRenderHint(QPainter.Antialiasing)
             p.setPen(QPen(QColor(C.accent), 2))
             p.drawRect(r.adjusted(1, 1, -1, -1))
-            text = "Glisse pour choisir la zone"
-            tw = p.fontMetrics().horizontalAdvance(text) + 20
-            pill = QRectF(r.center().x() - tw / 2, r.y() + 10, tw, 26)
-            p.setPen(Qt.NoPen)
-            p.setBrush(QColor(0, 0, 0, 170))
-            p.drawRoundedRect(pill, 13, 13)
-            p.setPen(QColor(C.t1))
-            p.drawText(pill, Qt.AlignCenter, text)
+        self._sub_rect = QRectF()
+        if self.show_subs and self.project and self.project.words:
+            self._paint_subs(p)
+
+    def _paint_subs(self, p):
+        rect, W, H = self.out_frame()
+        if rect.isEmpty():
+            return
+        pr = self.project
+        cue = next((c for c in pr.cues() if c.start <= self.t < c.end), None)
+        if cue is None or pr.is_removed(self.t):
+            return
+        st = pr.st()
+        placed, em, box = subs.layout(pr, cue, W, H, subs.qt_measure)
+        k = rect.width() / W
+        p.save()
+        p.setClipRect(rect)
+        p.translate(rect.x(), rect.y())
+        p.scale(k, k)
+        mode = st["mode"]
+        act = subs.active_word(cue, pr.words, self.t)
+        scale = subs.scale_for(W, H) * pr.size
+        if mode == "documentary":
+            r, g, b, a = st["box"]
+            p.fillRect(QRectF(*box), QColor(r, g, b, int(a * 255)))
+        if mode == "one-word":
+            placed = [placed[act]] if act < len(placed) else placed
+        font = subs.qt_font(st["weight"])
+        stroke = st["stroke"] * scale
+        for j, w in enumerate(placed):
+            if mode == "underlined" and j == act:
+                p.fillRect(QRectF(w.x, w.base + em * 0.12, w.w, st["bar"] * scale), QColor(st["accent"]))
+            path = QPainterPath()
+            path.addText(QPointF(0, 0), font, w.text)
+            p.save()
+            p.translate(w.x, w.base)
+            p.scale(em / 100, em / 100)
+            color = QColor(st["accent"]) if mode == "karaoke" and j == act else QColor("#ffffff")
+            if mode == "underlined" and j > act:
+                color.setAlphaF(st["upcoming"])
+            if mode == "one-word":
+                p.fillPath(path.translated(em * 0.05 * 100 / em, em * 0.05 * 100 / em), QColor(0, 0, 0, 150))
+            if stroke:
+                p.strokePath(path, QPen(QColor(0, 0, 0, color.alpha()), stroke * 100 / em, Qt.SolidLine,
+                                        Qt.RoundCap, Qt.RoundJoin))
+            p.fillPath(path, color)
+            p.restore()
+        p.restore()
+        bx, by, bw, bh = box
+        self._sub_rect = QRectF(rect.x() + bx * k, rect.y() + by * k, bw * k, bh * k).adjusted(-8, -8, 8, 8)
+        if self.underMouse() and not self._drag:
+            p.setPen(QPen(QColor(255, 255, 255, 110), 1, Qt.DashLine))
+            p.setBrush(Qt.NoBrush)
+            p.drawRect(self._sub_rect)
 
     def mousePressEvent(self, e):
-        if self.tiktok and self.src_size and e.button() == Qt.LeftButton:
-            self._drag = (e.position(), list(self.center))
+        if e.button() != Qt.LeftButton:
+            return
+        if self._sub_rect.contains(e.position()):
+            rect, W, H = self.out_frame()
+            pos = self.project.pos or subs.default_pos(self.project.st(), W, H)
+            self._drag = ("subs", e.position(), list(pos))
+            self.setCursor(Qt.ClosedHandCursor)
+        elif self.tiktok and self.src_size:
+            self._drag = ("box", e.position(), list(self.center))
             self.setCursor(Qt.ClosedHandCursor)
 
     def mouseMoveEvent(self, e):
-        if self._drag:
-            t = self._target()
-            start, c0 = self._drag
-            d = e.position() - start
-            self.center = [min(1.0, max(0.0, c0[0] + d.x() / t.width())), min(1.0, max(0.0, c0[1] + d.y() / t.height()))]
-            # recentrer la valeur sur la position réelle du cadre (bloqué au bord) : pas de « zone morte » au retour
-            sw, sh = self.src_size
-            x, y, w, h = self.box()
-            self.center = [(x + w / 2) / sw, (y + h / 2) / sh]
-            self._drag = (e.position(), list(self.center))
+        if not self._drag:
+            over = self._sub_rect.contains(e.position())
+            self.setCursor(Qt.OpenHandCursor if over or self.tiktok else Qt.ArrowCursor)
+            self.setToolTip("Glisse pour déplacer les sous-titres" if over else "")
             self.update()
-            self.box_moved.emit()
+            return
+        kind, start, c0 = self._drag
+        d = e.position() - start
+        if kind == "subs":
+            rect, W, H = self.out_frame()
+            self.project.pos = [min(0.95, max(0.05, c0[0] + d.x() / rect.width())),
+                                min(0.97, max(0.03, c0[1] + d.y() / rect.height()))]
+            if abs(self.project.pos[0] - 0.5) < 0.015:            # aimant : bien centré
+                self.project.pos[0] = 0.5
+            self.update()
+            self.subs_moved.emit()
+            return
+        t = self._target()
+        self.center = [min(1.0, max(0.0, c0[0] + d.x() / t.width())), min(1.0, max(0.0, c0[1] + d.y() / t.height()))]
+        # recentrer la valeur sur la position réelle du cadre (bloqué au bord) : pas de « zone morte » au retour
+        sw, sh = self.src_size
+        x, y, w, h = self.box()
+        self.center = [(x + w / 2) / sw, (y + h / 2) / sh]
+        self._drag = (kind, e.position(), list(self.center))
+        self.update()
+        self.box_moved.emit()
 
     def mouseReleaseEvent(self, e):
         self._drag = None
         self.setCursor(Qt.OpenHandCursor if self.tiktok else Qt.ArrowCursor)
+
+    def leaveEvent(self, e):
+        self.update()
 
     def set_tiktok(self, on):
         self.tiktok = on
@@ -114,99 +214,204 @@ class Preview(QWidget):
         self.update()
 
 
-class TrimBar(QWidget):
-    """Barre de temps : deux poignées (début, fin) et la tête de lecture. Clic sur la barre : aller à cet endroit."""
-    range_changed = Signal(float, float)
+# ====================================================================== mini timeline
+class Timeline(QWidget):
+    """Deux pistes : la vidéo (morceaux séparés par le ciseau, morceaux enlevés hachurés) et les sous-titres
+    (blocs à glisser, bords à étirer). Molette : avancer ; Ctrl + molette : zoom."""
     seek = Signal(float)
-    PAD, HANDLE = 10, 12
+    changed = Signal()            # sous-titres déplacés ou étirés
+    selected = Signal(int)        # phrase choisie (indice), -1 = aucune
+    seg_selected = Signal()
+    RULER, TRACK_V, TRACK_S, GAP, PAD = 18, 34, 34, 6, 8
 
     def __init__(self):
         super().__init__()
-        self.setFixedHeight(46)
+        self.setFixedHeight(self.RULER + self.TRACK_V + self.TRACK_S + 2 * self.GAP + 6)
         self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.ClickFocus)
         self.duration = 0.0
-        self.start = self.end = self.pos = 0.0
+        self.pos = 0.0
+        self.project = None
+        self.cues = []
+        self.sel_cue = -1
+        self.sel_seg = None
+        self.view0, self.view_len = 0.0, 0.0
         self._drag = None
 
     def set_duration(self, d):
         self.duration = max(0.0, d)
-        self.start, self.end = 0.0, self.duration
+        self.view0, self.view_len = 0.0, min(self.duration, 60.0) or self.duration
         self.update()
 
-    def set_pos(self, t):
+    def set_pos(self, t, follow=False):
         self.pos = t
+        if follow and self.view_len and not (self.view0 <= t <= self.view0 + self.view_len):
+            self.view0 = min(max(0.0, t - self.view_len * 0.1), max(0.0, self.duration - self.view_len))
         self.update()
 
+    # coordonnées
     def _x(self, t):
-        return self.PAD + (self.width() - 2 * self.PAD) * (t / self.duration if self.duration else 0)
+        return self.PAD + (self.width() - 2 * self.PAD) * ((t - self.view0) / self.view_len if self.view_len else 0)
 
     def _t(self, x):
-        return min(self.duration, max(0.0, (x - self.PAD) / max(1, self.width() - 2 * self.PAD) * self.duration))
+        v = self.view0 + (x - self.PAD) / max(1, self.width() - 2 * self.PAD) * self.view_len
+        return min(self.duration, max(0.0, v))
+
+    def _rows(self):
+        yv = self.RULER + self.GAP
+        ys = yv + self.TRACK_V + self.GAP
+        return QRectF(self.PAD, yv, self.width() - 2 * self.PAD, self.TRACK_V), \
+            QRectF(self.PAD, ys, self.width() - 2 * self.PAD, self.TRACK_S)
 
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        h = self.height()
-        track = QRectF(self.PAD, 12, self.width() - 2 * self.PAD, h - 24)
+        rv, rs = self._rows()
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(C.raised))
-        p.drawRoundedRect(track, 6, 6)
+        p.setBrush(QColor(C.surface))
+        p.drawRoundedRect(rv, 6, 6)
+        p.drawRoundedRect(rs, 6, 6)
         if not self.duration:
             return
-        sx, ex = self._x(self.start), self._x(self.end)
-        keep = QRectF(sx, track.y(), ex - sx, track.height())
-        p.setBrush(QColor(242, 84, 45, 60))
-        p.drawRect(keep)
-        p.setPen(QPen(QColor(C.accent), 2))
-        p.setBrush(Qt.NoBrush)
-        p.drawRoundedRect(keep.adjusted(1, 1, -1, -1), 4, 4)
+        p.setClipRect(QRectF(self.PAD, 0, self.width() - 2 * self.PAD, self.height()))
+        # règle
+        step = next(s for s in (1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1e9) if self.view_len / s <= 12)
+        p.setPen(QColor(C.t3))
+        f = p.font()
+        f.setPixelSize(10)
+        p.setFont(f)
+        t = (int(self.view0 / step)) * step
+        while t <= self.view0 + self.view_len:
+            x = self._x(t)
+            p.drawLine(QPointF(x, self.RULER - 5), QPointF(x, self.RULER))
+            p.drawText(QPointF(x + 3, self.RULER - 6), fmt_time(t))
+            t += step
+        # piste vidéo
+        if self.project:
+            for a, b, removed in self.project.segments(self.duration):
+                r = QRectF(self._x(a) + 1, rv.y() + 2, self._x(b) - self._x(a) - 2, rv.height() - 4)
+                if removed:
+                    p.setPen(Qt.NoPen)
+                    p.setBrush(QBrush(QColor(C.line2), Qt.BDiagPattern))
+                    p.drawRoundedRect(r, 4, 4)
+                else:
+                    p.setPen(Qt.NoPen)
+                    p.setBrush(QColor(242, 84, 45, 70))
+                    p.drawRoundedRect(r, 4, 4)
+                if self.sel_seg and abs(self.sel_seg[0] - a) < 1e-6 and abs(self.sel_seg[1] - b) < 1e-6:
+                    p.setPen(QPen(QColor(C.accent), 2))
+                    p.setBrush(Qt.NoBrush)
+                    p.drawRoundedRect(r.adjusted(1, 1, -1, -1), 4, 4)
+            p.setPen(QPen(QColor(C.t1), 2))
+            for s in self.project.splits:
+                x = self._x(s)
+                p.drawLine(QPointF(x, rv.y()), QPointF(x, rv.bottom()))
+        # piste sous-titres
+        f.setPixelSize(11)
+        p.setFont(f)
+        for n, c in enumerate(self.cues):
+            r = QRectF(self._x(c.start), rs.y() + 3, max(3.0, self._x(c.end) - self._x(c.start) - 1), rs.height() - 6)
+            if r.right() < 0 or r.left() > self.width():
+                continue
+            p.setPen(QPen(QColor(C.accent), 1.5) if n == self.sel_cue else Qt.NoPen)
+            p.setBrush(QColor(C.hover) if n != self.sel_cue else QColor(C.raised))
+            p.drawRoundedRect(r, 4, 4)
+            if r.width() > 18:
+                text = " ".join(self.project.words[i].t for i in c.words)
+                p.setPen(QColor(C.t1))
+                p.drawText(r.adjusted(5, 0, -4, 0), Qt.AlignVCenter | Qt.AlignLeft,
+                           p.fontMetrics().elidedText(text, Qt.ElideRight, int(r.width() - 9)))
+        # tête de lecture
+        x = self._x(self.pos)
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(C.accent))
-        for x in (sx, ex):                                    # poignées
-            p.drawRoundedRect(QRectF(x - self.HANDLE / 2, 6, self.HANDLE, h - 12), 4, 4)
-            p.setBrush(QColor(C.on_accent))
-            p.drawRect(QRectF(x - 1, h / 2 - 6, 2, 12))
-            p.setBrush(QColor(C.accent))
-        px = self._x(self.pos)                                # tête de lecture
         p.setBrush(QColor(C.t1))
-        p.drawRoundedRect(QRectF(px - 1.5, 2, 3, h - 4), 1.5, 1.5)
+        p.drawRoundedRect(QRectF(x - 1.5, 2, 3, self.height() - 4), 1.5, 1.5)
 
-    def _which(self, x):
-        sx, ex = self._x(self.start), self._x(self.end)
-        ds, de = abs(x - sx), abs(x - ex)
-        if min(ds, de) <= self.HANDLE:
-            return "start" if ds < de or (ds == de and x < sx) else "end"
-        return "pos"
+    def _cue_at(self, pos):
+        rv, rs = self._rows()
+        if not rs.adjusted(0, -2, 0, 2).contains(pos):
+            return -1, None
+        for n, c in enumerate(self.cues):
+            x0, x1 = self._x(c.start), self._x(c.end)
+            if x0 - 5 <= pos.x() <= x1 + 5:
+                edge = "l" if abs(pos.x() - x0) <= 6 else "r" if abs(pos.x() - x1) <= 6 else "m"
+                return n, edge
+        return -1, None
 
     def mousePressEvent(self, e):
         if e.button() != Qt.LeftButton or not self.duration:
             return
-        self._drag = self._which(e.position().x())
-        self.mouseMoveEvent(e)
+        pos = e.position()
+        rv, rs = self._rows()
+        n, edge = self._cue_at(pos)
+        if n >= 0:
+            c = self.cues[n]
+            self.sel_cue = n
+            self.selected.emit(n)
+            self._drag = ("cue", edge, pos.x(), copy.deepcopy(self.project.words), list(c.words), c.start, c.end)
+            self.update()
+            return
+        if rv.contains(pos) and self.project:
+            t = self._t(pos.x())
+            for a, b, _r in self.project.segments(self.duration):
+                if a <= t < b:
+                    self.sel_seg = (a, b)
+                    self.seg_selected.emit()
+            self._drag = ("seek",)
+            self.seek.emit(t)
+            self.update()
+            return
+        self._drag = ("seek",)
+        self.seek.emit(self._t(pos.x()))
 
     def mouseMoveEvent(self, e):
-        x = e.position().x()
+        pos = e.position()
         if not self._drag:
-            self.setCursor(Qt.SizeHorCursor if self.duration and self._which(x) != "pos" else Qt.PointingHandCursor)
+            n, edge = self._cue_at(pos)
+            self.setCursor(Qt.SizeHorCursor if edge in ("l", "r") else Qt.OpenHandCursor if edge == "m"
+                           else Qt.PointingHandCursor)
             return
-        t = self._t(x)
-        gap = min(0.5, self.duration / 2)                     # au moins une demi-seconde gardée
-        if self._drag == "start":
-            self.start = min(t, self.end - gap)
-            self.range_changed.emit(self.start, self.end)
-            self.seek.emit(self.start)
-        elif self._drag == "end":
-            self.end = max(t, self.start + gap)
-            self.range_changed.emit(self.start, self.end)
-            self.seek.emit(self.end)
+        if self._drag[0] == "seek":
+            self.seek.emit(self._t(pos.x()))
+            return
+        _k, edge, x0, snap, idx, a, b = self._drag
+        dt = (pos.x() - x0) / max(1, self.width() - 2 * self.PAD) * self.view_len
+        self.project.words = copy.deepcopy(snap)
+        cue = subs.Cue(idx, a, b)
+        if edge == "m":
+            self.project.shift(cue, dt, 0.0, self.duration)
+        elif edge == "l":
+            self.project.retime(cue, min(max(0.0, a + dt), b - 0.1), b)
         else:
-            self.seek.emit(t)
-        self.update()
+            self.project.retime(cue, a, max(min(self.duration, b + dt), a + 0.1))
+        self.changed.emit()
 
     def mouseReleaseEvent(self, e):
+        was_cue = bool(self._drag and self._drag[0] == "cue")
         self._drag = None
+        if was_cue:
+            self.changed.emit()
+
+    def mouseDoubleClickEvent(self, e):
+        n, _ = self._cue_at(e.position())
+        if n >= 0:
+            self.selected.emit(-2 - n)         # double-clic : corriger le texte (voir MontageWindow._cue_clicked)
+
+    def wheelEvent(self, e):
+        if not self.duration:
+            return
+        d = e.angleDelta().y() / 120
+        if e.modifiers() & Qt.ControlModifier:
+            t = self._t(e.position().x())
+            self.view_len = min(self.duration, max(3.0, self.view_len * (0.8 ** d)))
+            self.view0 = t - (e.position().x() - self.PAD) / max(1, self.width() - 2 * self.PAD) * self.view_len
+        else:
+            self.view0 -= d * self.view_len * 0.15
+        self.view0 = min(max(0.0, self.view0), max(0.0, self.duration - self.view_len))
+        self.update()
 
 
+# ====================================================================== fenêtre
 class MontageWindow(QWidget):
     exported = Signal(str)
 
@@ -214,20 +419,25 @@ class MontageWindow(QWidget):
         super().__init__(None, Qt.Window)
         self.path = path
         self.export = None
-        self.setWindowTitle(f"Couper la vidéo · {Path(path).name}")
+        self.transcriber = None
+        self.last = None
+        self.project = subs.Project.load(path) or subs.Project()
+        self.setWindowTitle(f"Montage · {Path(path).name}")
         self.setWindowIcon(QIcon(str(ASSETS / "app.ico")))
         self.setObjectName("root")
         self.setAttribute(Qt.WA_StyledBackground, True)
-        self.setStyleSheet(f"QWidget#root {{ background: {C.bg}; }}")
+        self.setStyleSheet(f"QWidget#root {{ background: {C.bg}; }}" + LOCAL_QSS)
         self.setAttribute(Qt.WA_DeleteOnClose, True)
-        self.resize(1000, 720)
-        self.setMinimumSize(720, 560)
+        self.resize(1200, 800)
+        self.setMinimumSize(900, 620)
+        self._save_timer = QTimer(self, singleShot=True, interval=700)
+        self._save_timer.timeout.connect(self._save)
 
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(24, 20, 24, 20)
-        lay.setSpacing(12)
+        lay.setContentsMargins(20, 16, 20, 16)
+        lay.setSpacing(10)
         head = QHBoxLayout()
-        head.addWidget(label("Couper la vidéo", "h1"))
+        head.addWidget(label("Montage", "h1"))
         head.addStretch()
         self.mode = Segmented([("full", "Original"), ("tiktok", "TikTok 9:16")], "full")
         self.mode_key = "full"
@@ -235,23 +445,44 @@ class MontageWindow(QWidget):
         head.addWidget(self.mode)
         lay.addLayout(head)
 
+        body = QHBoxLayout()
+        body.setSpacing(14)
         self.preview = Preview()
-        lay.addWidget(self.preview, 1)
+        self.preview.project = self.project
+        self.preview.subs_moved.connect(self._touched)
+        body.addWidget(self.preview, 1)
+        body.addWidget(self._side())
+        lay.addLayout(body, 1)
 
         row = QHBoxLayout()
-        row.setSpacing(10)
+        row.setSpacing(8)
         self.play_btn = button("", "secondary", compact=True, icon="play")
         self.play_btn.setToolTip("Lire / pause (Espace)")
         self.play_btn.setFixedWidth(44)
         self.play_btn.clicked.connect(self.toggle_play)
         row.addWidget(self.play_btn)
-        self.bar = TrimBar()
-        self.bar.range_changed.connect(self._range_changed)
-        self.bar.seek.connect(self._seek)
-        row.addWidget(self.bar, 1)
+        cut = button("Couper ici", "secondary", compact=True, icon="scissors")
+        cut.setToolTip("Coupe la vidéo à la tête de lecture (S)")
+        cut.clicked.connect(self.split_here)
+        row.addWidget(cut)
+        self.remove_btn = button("Enlever ce morceau", "secondary", compact=True, icon="trash")
+        self.remove_btn.setToolTip("Enlève (ou remet) le morceau choisi sur la timeline (Suppr)")
+        self.remove_btn.clicked.connect(self.toggle_segment)
+        self.remove_btn.setEnabled(False)
+        row.addWidget(self.remove_btn)
+        row.addStretch()
+        row.addWidget(label("Molette : avancer · Ctrl + molette : zoom", "faint"))
         self.time_lbl = label("0:00 / 0:00", "mono")
         row.addWidget(self.time_lbl)
         lay.addLayout(row)
+
+        self.bar = Timeline()
+        self.bar.project = self.project
+        self.bar.seek.connect(self._seek)
+        self.bar.changed.connect(self._timeline_changed)
+        self.bar.selected.connect(self._cue_clicked)
+        self.bar.seg_selected.connect(self._seg_selected)
+        lay.addWidget(self.bar)
 
         foot = QHBoxLayout()
         foot.setSpacing(10)
@@ -265,6 +496,10 @@ class MontageWindow(QWidget):
         self.reveal_btn.hide()
         self.reveal_btn.clicked.connect(lambda: system.reveal(self.last))
         foot.addWidget(self.reveal_btn)
+        self.srt_btn = button("Fichier .srt", "secondary", icon="file")
+        self.srt_btn.setToolTip("Enregistre les sous-titres dans un fichier à part, à côté de la vidéo")
+        self.srt_btn.clicked.connect(self.save_srt)
+        foot.addWidget(self.srt_btn)
         self.export_btn = button("Exporter", "primary", icon="download")
         self.export_btn.clicked.connect(self.start_export)
         foot.addWidget(self.export_btn)
@@ -274,6 +509,8 @@ class MontageWindow(QWidget):
         lay.addWidget(self.progress)
 
         QShortcut(QKeySequence(Qt.Key_Space), self, self.toggle_play)
+        QShortcut(QKeySequence(Qt.Key_S), self, self.split_here)
+        QShortcut(QKeySequence(Qt.Key_Delete), self, self.toggle_segment)
         QShortcut(QKeySequence(Qt.Key_Escape), self, self.close)
 
         self.player = None
@@ -298,7 +535,260 @@ class MontageWindow(QWidget):
             self._still.timeout.connect(self._load_still)
             QTimer.singleShot(0, lambda: self._duration(int((media_duration(path) or 0) * 1000)))
         self.preview.src_size = video_size(path)
+        self._refresh_subs()
+
+    # ---------- panneau des sous-titres ----------
+    def _side(self):
+        side = QWidget()
+        side.setFixedWidth(320)
+        v = QVBoxLayout(side)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(8)
+        top = QHBoxLayout()
+        top.addWidget(label("Sous-titres", "h2"))
+        top.addStretch()
+        self.show_toggle = Toggle(True)
+        self.show_toggle.setToolTip("Mettre les sous-titres dans la vidéo exportée")
+        self.show_toggle.toggled.connect(self._show_changed)
+        top.addWidget(self.show_toggle)
+        v.addLayout(top)
+        self.gen_btn = button("Créer les sous-titres", "primary", icon="text")
+        self.gen_btn.setToolTip("Écoute la vidéo et écrit ce qui est dit, sur ce PC (aucun envoi sur internet)")
+        self.gen_btn.clicked.connect(self.generate)
+        v.addWidget(self.gen_btn)
+        self.sub_status = Elided("", "faint")
+        v.addWidget(self.sub_status)
+        self.sub_progress = Progress()
+        self.sub_progress.hide()
+        v.addWidget(self.sub_progress)
+
+        v.addWidget(label("Style", "muted"))
+        self.style_sel = Select([(s["label"], k) for k, s in subs.STYLES.items()], self.project.style, 320)
+        self.style_sel.currentIndexChanged.connect(self._style_changed)
+        v.addWidget(self.style_sel)
+        r = QHBoxLayout()
+        r.addWidget(label("Taille", "muted"))
+        self.size_sl = QSlider(Qt.Horizontal)
+        self.size_sl.setRange(60, 160)
+        self.size_sl.setValue(int(self.project.size * 100))
+        self.size_sl.valueChanged.connect(self._size_changed)
+        r.addWidget(self.size_sl, 1)
+        self.color_btn = button("", "ghost", compact=True)
+        self.color_btn.setFixedSize(30, 30)
+        self.color_btn.setToolTip("Couleur du mot en cours")
+        self.color_btn.clicked.connect(self._pick_color)
+        r.addWidget(self.color_btn)
+        self.upper_btn = button("AA", "ghost", compact=True)
+        self.upper_btn.setCheckable(True)
+        self.upper_btn.setChecked(self.project.upper)
+        self.upper_btn.setToolTip("Tout en majuscules")
+        self.upper_btn.toggled.connect(self._upper_changed)
+        r.addWidget(self.upper_btn)
+        v.addLayout(r)
+
+        v.addWidget(label("Double-clic sur une phrase pour la corriger", "faint"))
+        self.list = QListWidget()
+        self.list.setEditTriggers(QAbstractItemView.DoubleClicked | QAbstractItemView.EditKeyPressed)
+        self.list.itemChanged.connect(self._item_edited)
+        self.list.currentRowChanged.connect(self._row_changed)
+        v.addWidget(self.list, 1)
+        r2 = QHBoxLayout()
+        add = button("Ajouter", "ghost", compact=True, icon="text")
+        add.setToolTip("Ajoute une phrase à la tête de lecture")
+        add.clicked.connect(self._add_cue)
+        r2.addWidget(add)
+        rm = button("Supprimer la phrase", "ghost", compact=True, icon="trash")
+        rm.clicked.connect(self._remove_cue)
+        r2.addWidget(rm)
+        r2.addStretch()
+        v.addLayout(r2)
+        self._update_color_btn()
+        return side
+
+    def _refresh_subs(self, keep_row=True):
+        """Recalcule les phrases (à partir des mots) et met à jour la liste, la timeline et l'aperçu."""
+        cues = self.project.cues()
+        self.bar.cues = cues
+        row = self.list.currentRow() if keep_row else -1
+        self.list.blockSignals(True)
+        self.list.clear()
+        for c in cues:
+            it = QListWidgetItem(" ".join(self.project.words[i].t for i in c.words))
+            it.setToolTip(f"{fmt_time(c.start, True)} → {fmt_time(c.end, True)}")
+            it.setFlags(it.flags() | Qt.ItemIsEditable)
+            self.list.addItem(it)
+        if 0 <= row < len(cues):
+            self.list.setCurrentRow(row)
+        self.list.blockSignals(False)
+        self.bar.sel_cue = min(self.bar.sel_cue, len(cues) - 1)
+        has = bool(self.project.words)
+        self.gen_btn.setText("Refaire les sous-titres" if has else "Créer les sous-titres")
+        self.srt_btn.setEnabled(has)
+        self.bar.update()
+        self.preview.update()
         self._update_keep()
+
+    def _touched(self):
+        self._save_timer.start()
+
+    def _save(self):
+        if self.project.words or self.project.splits or self.project.removed:
+            try:
+                self.project.save(self.path)
+            except OSError as e:
+                log(f"montage : sauvegarde impossible : {e}")
+
+    def generate(self):
+        if self.transcriber is not None:
+            self.transcriber.cancel()
+            self._gen_end("Annulé.")
+            return
+        if self.project.words and not getattr(self, "_redo_ok", False):
+            self._redo_ok = True
+            self.sub_status.setText("Clique encore pour tout réécrire (tes corrections seront perdues).")
+            QTimer.singleShot(5000, lambda: setattr(self, "_redo_ok", False))
+            return
+        self._redo_ok = False
+        from ..transcribe import Transcriber         # faster-whisper chargé seulement quand on s'en sert
+        self.transcriber = Transcriber(self.path)
+        self.transcriber.step.connect(self._gen_step)
+        self.transcriber.done.connect(self._gen_done)
+        self.transcriber.failed.connect(lambda m: self._gen_end(f"Échec : {m}"))
+        self.sub_progress.set_value(None, True)
+        self.sub_progress.show()
+        self.gen_btn.setText("Annuler")
+        self.transcriber.run()
+
+    def _gen_step(self, text, v):
+        self.sub_status.setText(text)
+        self.sub_progress.set_value(v * 100 if v >= 0 else None, v < 0)
+
+    def _gen_done(self, words, device):
+        self.project.words = words
+        self._gen_end(f"{len(words)} mots trouvés (calcul : {device}).")
+        self._refresh_subs(False)
+        self._touched()
+
+    def _gen_end(self, text):
+        self.transcriber = None
+        self.sub_progress.hide()
+        self.sub_status.setText(text)
+        self._refresh_subs()
+
+    def _style_changed(self):
+        self.project.style = self.style_sel.currentData()
+        self.project.accent = ""
+        self._update_color_btn()
+        self._refresh_subs(False)
+        self._touched()
+
+    def _size_changed(self, v):
+        self.project.size = v / 100
+        self.preview.update()
+        self._touched()
+
+    def _upper_changed(self, on):
+        self.project.upper = on
+        self.preview.update()
+        self._touched()
+
+    def _pick_color(self):
+        c = QColorDialog.getColor(QColor(self.project.st()["accent"]), self, "Couleur du mot en cours")
+        if c.isValid():
+            self.project.accent = c.name()
+            self._update_color_btn()
+            self.preview.update()
+            self._touched()
+
+    def _update_color_btn(self):
+        self.color_btn.setStyleSheet(f"background: {self.project.st()['accent']}; border-radius: 15px;")
+
+    def _show_changed(self, on):
+        self.preview.show_subs = on
+        self.preview.update()
+
+    def _item_edited(self, item):
+        row = self.list.row(item)
+        cues = self.project.cues()
+        if 0 <= row < len(cues):
+            self.project.set_text(cues[row], item.text())
+            QTimer.singleShot(0, self._refresh_subs)
+            self._touched()
+
+    def _row_changed(self, row):
+        cues = self.bar.cues
+        if 0 <= row < len(cues):
+            self.bar.sel_cue = row
+            self.bar.set_pos(cues[row].start, follow=True)
+            self._seek(cues[row].start + 0.01)
+
+    def _cue_clicked(self, n):
+        if n <= -2:                                   # double-clic sur la timeline : corriger
+            n = -2 - n
+            self.list.setCurrentRow(n)
+            self.list.editItem(self.list.item(n))
+            return
+        self.list.blockSignals(True)
+        self.list.setCurrentRow(n)
+        self.list.blockSignals(False)
+
+    def _timeline_changed(self):
+        self.bar.cues = self.project.cues()
+        self.bar.update()
+        self.preview.update()
+        if not self.bar._drag:
+            self._refresh_subs()
+        self._touched()
+
+    def _add_cue(self):
+        self.project.add(self.bar.pos)
+        self._refresh_subs(False)
+        for n, c in enumerate(self.bar.cues):
+            if c.start <= self.bar.pos + 0.01 < c.end:
+                self.list.setCurrentRow(n)
+                self.list.editItem(self.list.item(n))
+        self._touched()
+
+    def _remove_cue(self):
+        row = self.list.currentRow()
+        cues = self.project.cues()
+        if 0 <= row < len(cues):
+            self.project.set_text(cues[row], "")
+            self._refresh_subs()
+            self._touched()
+
+    # ---------- ciseau ----------
+    def split_here(self):
+        if not self.bar.duration:
+            return
+        self.project.split(self.bar.pos, self.bar.duration)
+        self.bar.sel_seg = next(((a, b) for a, b, _r in self.project.segments(self.bar.duration)
+                                 if a <= self.bar.pos < b), None)
+        self._seg_selected()
+        self.bar.update()
+        self._touched()
+
+    def _seg_selected(self):
+        sel = self.bar.sel_seg
+        self.remove_btn.setEnabled(bool(sel))
+        if sel:
+            self.remove_btn.setText("Remettre ce morceau" if self.project.is_removed((sel[0] + sel[1]) / 2)
+                                    else "Enlever ce morceau")
+
+    def toggle_segment(self):
+        sel = self.bar.sel_seg
+        if not sel:
+            return
+        if not self.project.is_removed((sel[0] + sel[1]) / 2) and len(self.project.keep(self.bar.duration)) == 1 \
+                and self.project.keep(self.bar.duration)[0] == (sel[0], sel[1]):
+            self.status.setText("Il faut garder au moins un morceau.")
+            return
+        self.project.toggle(*sel)
+        self._seg_selected()
+        self.bar.update()
+        self.preview.update()
+        self._update_keep()
+        self._touched()
 
     # ---------- lecture ----------
     def _duration(self, ms):
@@ -318,14 +808,25 @@ class MontageWindow(QWidget):
             self.player.setPosition(0)
             self.audio.setMuted(False)
         self.preview.set_frame(f.toImage())
+        self._tick(self.player.position() / 1000)
+
+    def _tick(self, t):
+        playing = self.player is not None and self.player.playbackState() == QMediaPlayer.PlayingState
+        if playing:
+            for a, b in self.project.removed:                  # lecture : on saute les morceaux enlevés
+                if a <= t < b - 0.02:
+                    if b >= self.bar.duration - 0.05:
+                        self.player.pause()
+                    else:
+                        self.player.setPosition(int(b * 1000) + 1)
+                    return
+        self.preview.t = t
+        self.preview.update()
+        self.bar.set_pos(t, follow=playing)
+        self._update_time()
 
     def _position(self, ms):
-        t = ms / 1000
-        if self.player.playbackState() == QMediaPlayer.PlayingState and t >= self.bar.end:
-            self.player.pause()
-            t = self.bar.end
-        self.bar.set_pos(t)
-        self._update_time()
+        self._tick(ms / 1000)
 
     def _state(self, st):
         self.play_btn.setIcon(icons.icon("pause" if st == QMediaPlayer.PlayingState else "play", C.t2))
@@ -338,21 +839,21 @@ class MontageWindow(QWidget):
         if self.player.playbackState() == QMediaPlayer.PlayingState:
             self.player.pause()
             return
-        t = self.player.position() / 1000
-        if t < self.bar.start or t >= self.bar.end - 0.05:     # relire depuis le début de la partie gardée
-            self.player.setPosition(int(self.bar.start * 1000))
+        if self.bar.pos >= self.bar.duration - 0.05:
+            self.player.setPosition(0)
         self.player.play()
 
     def _seek(self, t):
+        self.preview.t = t
         if self.player is None:
             self._still_t = t
             self.bar.set_pos(t)
             self._update_time()
             self._still.start()
             return
-        if self.player.playbackState() == QMediaPlayer.PlayingState and self.bar._drag in ("start", "end"):
-            self.player.pause()
         self.player.setPosition(int(t * 1000))
+        self.bar.set_pos(t)
+        self._update_time()
 
     def _load_still(self):
         data = video_frame(self.path, self._still_t)
@@ -360,16 +861,13 @@ class MontageWindow(QWidget):
         if not img.isNull():
             self.preview.set_frame(img)
 
-    def _range_changed(self, *_):
-        self._update_keep()
-
     def _update_time(self):
         self.time_lbl.setText(f"{fmt_time(self.bar.pos)} / {fmt_time(self.bar.duration)}")
 
     def _update_keep(self):
         if self.bar.duration:
-            self.keep_lbl.setText(f"Gardé : {fmt_time(self.bar.start, True)} → {fmt_time(self.bar.end, True)}"
-                                  f"  ({fmt_time(self.bar.end - self.bar.start, True)})")
+            total = sum(b - a for a, b in self.project.keep(self.bar.duration))
+            self.keep_lbl.setText(f"Durée finale : {fmt_time(total, True)}")
 
     def _error(self, msg):
         log(f"montage : lecture impossible : {msg}")
@@ -384,6 +882,20 @@ class MontageWindow(QWidget):
         self.export_btn.setText("Exporter pour TikTok" if tiktok else "Exporter")
 
     # ---------- export ----------
+    def save_srt(self):
+        if not self.project.words or not self.bar.duration:
+            return
+        p = Path(self.path)
+        dst = p.with_name(p.stem + ".srt")
+        try:
+            dst.write_text(subs.to_srt(self.project, self.project.keep(self.bar.duration)), encoding="utf-8-sig")
+        except OSError as e:
+            self.status.setText(f"Échec : {e}")
+            return
+        self.last = str(dst)
+        self.status.setText(f"Enregistré : {dst.name}")
+        self.reveal_btn.show()
+
     def start_export(self):
         if self.export is not None:                     # deuxième clic : annuler
             self.export.cancel()
@@ -394,8 +906,14 @@ class MontageWindow(QWidget):
             return
         if self.player is not None:
             self.player.pause()
+        keep = self.project.keep(self.bar.duration)
         box = self.preview.box() if self.preview.tiktok else None
-        self.export = Export(self.path, self.bar.start, self.bar.end, box)
+        ass = None
+        if self.preview.show_subs and self.project.words:
+            w, h = (1080, 1920) if box else (self.preview.src_size or (0, 0))
+            if w and h:
+                ass = subs.to_ass(self.project, w, h, subs.qt_measure, keep)
+        self.export = Export(self.path, keep, box, ass, subs.FONTS)
         self.export.progress.connect(lambda v: self.progress.set_value(v * 100))
         self.export.done.connect(self._done)
         self.export.failed.connect(lambda m: self._export_end(f"Échec : {m}"))
@@ -425,8 +943,12 @@ class MontageWindow(QWidget):
     def closeEvent(self, e):
         if self.export is not None:
             self.export.cancel()
+        if self.transcriber is not None:
+            self.transcriber.cancel()
+        if self._save_timer.isActive():
+            self._save_timer.stop()
+            self._save()
         if self.player is not None:
             self.player.stop()
             self.player.setSource(QUrl())
         super().closeEvent(e)
-

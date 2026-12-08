@@ -48,15 +48,41 @@ def run(exp):
     return res["ok"]
 
 
-a = run(Export(src, 0.0, 3.0))                    # début à zéro : copie
+from cadre import subs
+
+a = run(Export(src, [(0.0, 3.0)]))                 # début à zéro : copie
 assert a.endswith("(coupé).mp4") and abs(media_duration(a) - 3.0) < 0.3, media_duration(a)
-b = run(Export(src, 1.5, 4.0))                    # vrai début coupé : réencodage précis
+b = run(Export(src, [(1.5, 4.0)]))                 # vrai début coupé : réencodage précis
 assert b.endswith("(coupé 2).mp4") and abs(media_duration(b) - 2.5) < 0.15, media_duration(b)
-c = run(Export(src, 1.0, 3.0, crop_box(1280, 720, 0.2)))
+c = run(Export(src, [(1.0, 3.0)], crop_box(1280, 720, 0.2)))
 assert c.endswith("(TikTok).mp4") and video_size(c) == (1080, 1920) and abs(media_duration(c) - 2.0) < 0.15
 assert out_path(src, "TikTok").endswith("(TikTok 2).mp4")
 
-# fenêtre : se construit, mode TikTok, poignées
+# ciseau : deux morceaux enlevés au milieu + sous-titres incrustés
+pr = subs.Project(words=[subs.Word("Bonjour", 0.2, 0.6), subs.Word("tout", 0.7, 1.0), subs.Word("le", 1.0, 1.1),
+                         subs.Word("monde.", 1.1, 1.6), subs.Word("Fin", 4.5, 5.0)])
+pr.split(2.0, 6.0); pr.split(4.0, 6.0); pr.split(5.5, 6.0)
+segs = pr.segments(6.0)
+pr.toggle(*segs[1][:2]); pr.toggle(*segs[3][:2])
+assert pr.keep(6.0) == [(0.0, 2.0), (4.0, 5.5)], pr.keep(6.0)
+assert subs.pieces(4.5, 5.0, pr.keep(6.0)) == [(2.5, 3.0)]
+for style in subs.STYLES:
+    pr.style = style
+    ass = subs.to_ass(pr, 1080, 1920, subs.qt_measure, pr.keep(6.0))
+    assert "Bonjour" in ass and "Fin" in ass
+d = run(Export(src, pr.keep(6.0), crop_box(1280, 720), ass, subs.FONTS))
+assert d.endswith("(TikTok 2).mp4") and abs(media_duration(d) - 3.5) < 0.2, media_duration(d)
+srt = subs.to_srt(pr, pr.keep(6.0))
+assert "00:00:02,500 --> 00:00:03,300" in srt and "Bonjour tout le monde." in srt, srt
+# corrections : même nombre de mots -> même moments ; sinon répartition
+cue = pr.cues()[0]
+pr.set_text(cue, "Bonsoir tout le monde.")
+assert pr.words[0].t == "Bonsoir" and pr.words[0].s == 0.2
+pr.set_text(pr.cues()[0], "Salut")
+assert [w.t for w in pr.words] == ["Salut", "Fin"]
+pr.save(src); assert subs.Project.load(src).removed == pr.removed
+
+# fenêtre : se construit, mode TikTok, ciseau
 from cadre.ui.montage import MontageWindow
 from cadre.ui.theme import QSS
 app.setStyleSheet(QSS)
@@ -67,26 +93,13 @@ while not win.bar.duration and time.time() - t0 < 10:
     app.processEvents()
     time.sleep(0.02)
 print("durée lue par le lecteur :", win.bar.duration)
+assert win.list.count() == len(pr.cues())
 win.mode.changed.emit("tiktok")
 assert win.preview.tiktok and win.export_btn.text() == "Exporter pour TikTok"
-assert win.preview.box() == crop_box(1280, 720)
-t0 = time.time()
-while win.preview.image.isNull() and time.time() - t0 < 5:
+win._seek(4.6)
+for _ in range(30):
     app.processEvents()
     time.sleep(0.02)
-print("image d'aperçu :", not win.preview.image.isNull())
-win.preview.image = __import__("PySide6.QtGui").QtGui.QImage()
-win.bar.seek.emit(3.0)                                # aperçu suit la barre, lecteur en pause
-t0 = time.time()
-while win.preview.image.isNull() and time.time() - t0 < 5:
-    app.processEvents()
-    time.sleep(0.02)
-print("image après déplacement :", not win.preview.image.isNull(), win.player.position())
-win.bar.start, win.bar.end = 1.0, 4.5
-win.bar.range_changed.emit(1.0, 4.5)
-for _ in range(20):
-    app.processEvents()
-    time.sleep(0.01)
 win.grab().save(str(tmp / "montage.png"))
 win.close()
 print("OK", tmp)
