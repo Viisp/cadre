@@ -4,7 +4,7 @@ import ctypes
 import time
 from ctypes import wintypes
 
-from PySide6.QtCore import QEvent, QPointF, QRect, QRectF, QSize, QTimer, Qt, QVariantAnimation, Signal
+from PySide6.QtCore import QEasingCurve, QEvent, QPointF, QRect, QRectF, QSize, QTimer, Qt, QVariantAnimation, Signal
 from PySide6.QtGui import QColor, QCursor, QGuiApplication, QPainter, QPen
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QPushButton, QWidget
 
@@ -25,7 +25,9 @@ GWL_EXSTYLE, WS_EX_TRANSPARENT, WS_EX_LAYERED = -20, 0x20, 0x80000
 _user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT]
 HWND_TOPMOST, SWP_KEEP = wintypes.HWND(-1), 0x1 | 0x2 | 0x10           # NOSIZE | NOMOVE | NOACTIVATE
 
-FADE_AFTER, FADE_TIME = 3.0, 1.0        # un trait « qui s'efface » reste 3 s puis disparaît en 1 s
+FADE_AFTER, FADE_TIME = 3.0, 1.0
+ZOOM_TIME = 450                         # entrée / sortie du zoom (ms), en douceur comme une caméra
+FOLLOW = 0.08                           # en zoom, la vue rattrape la souris de 8 % de l'écart toutes les 16 ms (glissé, pas saccadé)        # un trait « qui s'efface » reste 3 s puis disparaît en 1 s
 ZOOM_MIN, ZOOM_MAX = 1.5, 6.0
 
 
@@ -69,7 +71,12 @@ class LiveCanvas(QWidget):
         self.lens = False                                  # mode loupe : le prochain clic zoome là où il tombe
         self.drawing = False
         self.anim = QVariantAnimation(self)
-        self.anim.setDuration(170)
+        self.anim.setDuration(ZOOM_TIME)
+        self.anim.setEasingCurve(QEasingCurve.InOutCubic)
+        self.view_goal = QPointF(0, 0)                     # où la souris veut amener la vue ; self.view y glisse peu à peu
+        self.glide = QTimer(self)
+        self.glide.setInterval(16)
+        self.glide.timeout.connect(self._glide)
         self.anim.valueChanged.connect(self._set_level)
         self.anim.finished.connect(self._anim_done)
         self.timer = QTimer(self)
@@ -127,6 +134,7 @@ class LiveCanvas(QWidget):
             self.zoom_pm.setDevicePixelRatio(scale)
             self.zoom_items, self.redo_stack = [], []
             self.view = QPointF(at) if at is not None else QPointF(self.mapFromGlobal(QCursor.pos()))   # zoom là où tu vises
+            self.view_goal = QPointF(self.view)
             self.zooming = True
             self._animate(self.zoom_target)
             self.zoom_changed.emit(True)
@@ -142,6 +150,15 @@ class LiveCanvas(QWidget):
         self.anim.setStartValue(float(self.zoom_level))
         self.anim.setEndValue(float(target))
         self.anim.start()
+
+    def _glide(self):
+        d = self.view_goal - self.view
+        if self.zoom_pm is None or d.manhattanLength() < 0.5:
+            self.view = QPointF(self.view_goal)
+            self.glide.stop()
+        else:
+            self.view += d * FOLLOW
+        self.update()
 
     def _set_level(self, v):
         self.zoom_level = float(v)
@@ -232,7 +249,9 @@ class LiveCanvas(QWidget):
         if self.cur is not None:
             self._extend(pos)
         elif self.zoom_pm is not None and not self.drawing:
-            self.view = QPointF(pos)                               # en zoom, la vue suit la souris
+            self.view_goal = QPointF(pos)                          # en zoom, la vue suit la souris, en glissant
+            if not self.glide.isActive():
+                self.glide.start()
         self.update()
 
     def _extend(self, pos):
