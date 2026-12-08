@@ -23,10 +23,8 @@ from .theme import C
 from .widgets import Elided, Progress, Segmented, Select, Toggle, button, label
 
 LOCAL_QSS = f"""
-QListWidget {{ background: {C.surface}; border: 1px solid {C.line}; border-radius: 4px; padding: 4px; }}
-QListWidget::item {{ padding: 6px 6px; border-radius: 3px; color: {C.t1}; }}
-QListWidget::item:selected {{ background: {C.raised}; border: 1px solid {C.accent}; }}
-QListWidget QLineEdit {{ background: {C.bg}; border: 1px solid {C.accent}; border-radius: 2px; padding: 2px 4px; }}
+QListWidget {{ background: {C.surface}; border: 1px solid {C.line}; border-radius: 2px; padding: 0; outline: 0; }}
+QListWidget QLineEdit {{ background: {C.bg}; border: 1px solid {C.accent}; border-radius: 2px; padding: 0 6px; }}
 QSpinBox {{ background: {C.raised}; border: 1px solid {C.line2}; border-radius: 3px; padding: 3px 4px;
     min-height: 20px; }}
 QScrollArea {{ background: transparent; }}
@@ -79,13 +77,47 @@ class _SplitEdit(QLineEdit):
 
 
 class _PhraseDelegate(QStyledItemDelegate):
+    """Ligne de la liste des phrases : l'heure à gauche, le texte, un trait fin entre les lignes."""
+    TIME_W = 46
+
+    def sizeHint(self, option, index):
+        from PySide6.QtCore import QSize
+        return QSize(option.rect.width(), 34)
+
+    def paint(self, p, option, index):
+        from PySide6.QtWidgets import QStyle
+        r = option.rect
+        p.save()
+        sel = bool(option.state & QStyle.State_Selected)
+        if sel:
+            p.fillRect(r, QColor(C.raised))
+            p.fillRect(r.x(), r.y(), 2, r.height(), QColor(C.accent))
+        elif option.state & QStyle.State_MouseOver:
+            p.fillRect(r, QColor(255, 255, 255, 8))
+        p.fillRect(r.x(), r.bottom(), r.width(), 1, QColor(C.line))
+        f = QFont(option.font)
+        f.setPointSizeF(max(7.0, f.pointSizeF() - 1.5))
+        p.setFont(f)
+        p.setPen(QColor(C.accent if sel else C.t3))
+        p.drawText(r.adjusted(10, 0, 0, 0), Qt.AlignVCenter | Qt.AlignLeft, index.data(Qt.UserRole) or "")
+        p.setFont(option.font)
+        p.setPen(QColor(C.t1))
+        tr = r.adjusted(self.TIME_W + 8, 0, -8, 0)
+        p.drawText(tr, Qt.AlignVCenter | Qt.AlignLeft,
+                   option.fontMetrics.elidedText(index.data() or "", Qt.ElideRight, tr.width()))
+        p.restore()
+
     def createEditor(self, parent, option, index):
         ed = _SplitEdit(parent)
         ed.split.connect(lambda: (self.commitData.emit(ed), self.closeEditor.emit(ed)))
         return ed
 
+    def updateEditorGeometry(self, ed, option, index):
+        ed.setGeometry(option.rect.adjusted(self.TIME_W + 2, 3, -4, -4))
+
     def setEditorData(self, ed, index):
         ed.setText(index.data() or "")
+        ed.end(False)
 
     def setModelData(self, ed, model, index):
         model.setData(index, getattr(ed, "value", None) or ed.text())
@@ -911,10 +943,12 @@ class MontageWindow(QWidget):
         lv = QVBoxLayout(lines)
         lv.setContentsMargins(0, 4, 0, 0)
         lv.setSpacing(8)
-        lv.addWidget(label("Double-clic sur une phrase pour la corriger", "faint"))
+        lv.addWidget(label("Clique pour corriger. Entrée coupe en deux.", "faint"))
         self.list = QListWidget()
         self.list.setItemDelegate(_PhraseDelegate(self.list))
         self.list.setEditTriggers(QAbstractItemView.DoubleClicked | QAbstractItemView.EditKeyPressed)
+        self.list.setMouseTracking(True)
+        self.list.itemClicked.connect(self.list.editItem)      # un seul clic suffit pour corriger
         self.list.itemChanged.connect(self._item_edited)
         self.list.currentRowChanged.connect(self._row_changed)
         lv.addWidget(self.list, 1)
@@ -945,7 +979,9 @@ class MontageWindow(QWidget):
         self.list.blockSignals(True)
         self.list.clear()
         for c in cues:
-            it = QListWidgetItem(" ".join(self.project.words[i].t for i in c.words))
+            words = (self.project.words[i].t.rstrip(",.;:…") for i in c.words)
+            it = QListWidgetItem(" ".join(w for w in words if w))
+            it.setData(Qt.UserRole, fmt_time(c.start))
             it.setToolTip(f"{fmt_time(c.start, True)} → {fmt_time(c.end, True)}")
             it.setFlags(it.flags() | Qt.ItemIsEditable)
             self.list.addItem(it)
