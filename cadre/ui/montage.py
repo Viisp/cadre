@@ -485,21 +485,6 @@ QPushButton#tog:hover {{ background: {C.hover}; }}
 QPushButton#tog:checked {{ border: 1px solid {C.accent}; color: {C.accent}; background: {C.surface}; }}
 """
 
-# pastilles « Aa » : (texte, contour, épaisseur, fond), comme la grille de styles de CapCut
-PRESETS = [
-    dict(color="#FFFFFF", ocolor="#000000", stroke=10.0, bg=""),
-    dict(color="#FFFFFF", ocolor="#000000", stroke=0.0, bg=""),
-    dict(color="#FFE14D", ocolor="#000000", stroke=10.0, bg=""),
-    dict(color="#FF3B30", ocolor="#000000", stroke=10.0, bg=""),
-    dict(color="#FF9F0A", ocolor="#000000", stroke=10.0, bg=""),
-    dict(color="#38BDF8", ocolor="#000000", stroke=10.0, bg=""),
-    dict(color="#4ADE80", ocolor="#000000", stroke=10.0, bg=""),
-    dict(color="#111111", ocolor="#FFFFFF", stroke=10.0, bg=""),
-    dict(color="#111111", ocolor="#000000", stroke=0.0, bg="#FFFFFF"),
-    dict(color="#FFFFFF", ocolor="#000000", stroke=0.0, bg="#111111"),
-    dict(color="#FFFFFF", ocolor="#000000", stroke=0.0, bg="#7C3AED"),
-    dict(color="#111111", ocolor="#000000", stroke=0.0, bg="#FFE14D"),
-]
 PALETTE = ["#FFFFFF", "#D4D4D4", "#737373", "#111111", "#FFE14D", "#FFE600", "#FF9F0A", "#F2542D", "#FF3B30",
            "#F472B6", "#C084FC", "#7C3AED", "#38BDF8", "#22D3EE", "#0A84FF", "#4ADE80", "#22C55E", "#C6F135"]
 
@@ -542,36 +527,6 @@ class ColorChip(QPushButton):
 
 def color_btn(tip):
     return ColorChip(tip)
-
-
-class Swatch(QPushButton):
-    """Pastille « Aa » qui montre un réglage tout fait (texte, contour, fond)."""
-
-    def __init__(self, preset):
-        super().__init__()
-        self.preset = preset
-        self.setFixedSize(38, 38)
-        self.setStyleSheet("QPushButton { min-height: 0px; min-width: 0px; padding: 0px; border: 0px; }")
-        self.setCursor(Qt.PointingHandCursor)
-
-    def paintEvent(self, _):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
-        pr = self.preset
-        p.setPen(QPen(QColor(C.t1 if self.underMouse() else C.line2), 1))
-        p.setBrush(QColor(pr["bg"]) if pr["bg"] else QColor(C.raised))
-        p.drawRoundedRect(r, 3, 3)
-        font = QFont(subs.qt_font(("montserrat", 900)))
-        path = QPainterPath()
-        path.addText(QPointF(0, 0), font, "Aa")
-        br = path.boundingRect()
-        k = 16 / 100
-        p.translate(r.center().x() - br.center().x() * k, r.center().y() - br.center().y() * k)
-        p.scale(k, k)
-        if pr["stroke"]:
-            p.strokePath(path, QPen(QColor(pr["ocolor"]), 22, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-        p.fillPath(path, QColor(pr["color"]))
 
 
 class ColorPopup(QFrame):
@@ -836,16 +791,6 @@ class MontageWindow(QWidget):
         self.style_sel = Select([(s["label"], k) for k, s in subs.STYLES.items()], self.project.style, 210)
         self.style_sel.currentIndexChanged.connect(self._style_changed)
         line("Modèle", self.style_sel)
-        grid = QWidget()
-        sg = QGridLayout(grid)
-        sg.setContentsMargins(0, 0, 0, 0)
-        sg.setSpacing(6)
-        for n, preset in enumerate(PRESETS):
-            sw = Swatch(preset)
-            sw.clicked.connect(lambda _=False, pr=preset: self._set_many(pr))
-            sg.addWidget(sw, n // 6, n % 6)
-        g.addWidget(grid, row, 0, 1, 2)
-        row += 1
         self.font_sel = Select([("Police du modèle", "")] + [(f["label"], k) for k, f in subs.FONT_SET.items()],
                                self.project.font, 210)
         self.font_sel.currentIndexChanged.connect(lambda: self._set("font", self.font_sel.currentData()))
@@ -904,10 +849,6 @@ class MontageWindow(QWidget):
         bg_off.setCheckable(False)
         bg_off.clicked.connect(lambda: self._set("bg", ""))
         line("Fond", hbox(self.bg_btn, bg_off))
-        self.emoji_toggle = Toggle(self.project.emoji)
-        self.emoji_toggle.setToolTip("Un émoji au-dessus de la phrase quand un mot clé est dit (argent, feu, voiture…)")
-        self.emoji_toggle.toggled.connect(self._emoji_changed)
-        line("Émojis auto", hbox(self.emoji_toggle))
         reset = tog("Revenir au modèle", "Efface couleurs, contour, motif… et garde le modèle")
         reset.setCheckable(False)
         reset.clicked.connect(lambda: self._set_many({k: getattr(subs.Project, k) for k in subs.Project.LOOK}
@@ -1094,14 +1035,6 @@ class MontageWindow(QWidget):
         for k, b in self.align_btns.items():
             b.setChecked(st.get("align", "center") == k)
         self._update_color_btn()
-        self.emoji_toggle.blockSignals(True)
-        self.emoji_toggle.setChecked(self.project.emoji)
-        self.emoji_toggle.blockSignals(False)
-
-    def _emoji_changed(self, on):
-        self.project.emoji = on
-        self.preview.update()
-        self._touched()
 
     def _all_changed(self, on):
         self.preview.apply_all = on

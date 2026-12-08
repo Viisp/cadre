@@ -44,7 +44,7 @@ STYLES = {
                         weight=800, stroke=0, max_chars=44, max_words=8, box=(12, 12, 12, 0.62)),
     # styles faits pour Cadre (vidéos de tous les jours, pas que des jeux) : mots clés en couleur, mot dit animé
     "pop": dict(label="Pop (mot qui saute)", mode="pop", font="montserrat", accent="#FFE14D", key="#4ADE80", size=78,
-                y=1180, width=860, weight=900, stroke=10, max_chars=20, max_words=3),
+                y=1180, width=860, weight=900, stroke=10, max_chars=20, max_words=3, emoji=True),
     "box": dict(label="Encadré (mot sur fond)", mode="box", font="poppins", accent="#F2542D", key="#FFE14D", size=64,
                 y=1200, width=860, weight=900, stroke=0, max_chars=24, max_words=4, space=1.5),
     "neon": dict(label="Néon (lueur)", mode="neon", font="anton", accent="#22D3EE", key="#F472B6", size=88, y=1180,
@@ -52,11 +52,11 @@ STYLES = {
     # inspirés des styles les plus vus sur TikTok / Reels / Shorts (recherche déc. 2026), recréés pour Cadre
     "viral": dict(label="Viral (blanc, ombre douce)", mode="pop", font="montserrat", accent="#FFFFFF", size=92,
                   y=1120, width=900, weight=900, stroke=0, glow=True, max_chars=16, max_words=2, upper=True,
-                  emoji_below=True, emoji_size=1.7),
+                  emoji=True, emoji_below=True, emoji_size=1.7),
     "impact": dict(label="Impact (jaune et vert)", mode="pop", font="montserrat", accent="#FFE600", key="#22C55E",
-                   size=84, y=1180, width=880, weight=900, stroke=14, max_chars=16, max_words=2, upper=True),
+                   size=84, y=1180, width=880, weight=900, stroke=14, max_chars=16, max_words=2, upper=True, emoji=True),
     "titre": dict(label="Gros titre (BD)", mode="pop", font="bangers", accent="#FF3B30", key="#FFE14D", size=96,
-                  y=1180, width=880, weight=900, stroke=16, max_chars=16, max_words=2, upper=True, tilt=True),
+                  y=1180, width=880, weight=900, stroke=16, max_chars=16, max_words=2, upper=True, tilt=True, emoji=True),
     "marker": dict(label="Surligneur", mode="box", font="montserrat", accent="#FFE14D", ink="#111111", size=64,
                    y=1200, width=860, weight=900, stroke=0, max_chars=24, max_words=4, space=1.5),
     "minimal": dict(label="Minimal", mode="reveal", font="poppins", accent="#FFFFFF", size=56, y=1240, width=860,
@@ -658,14 +658,14 @@ EMOJI_DIR = ASSETS / "emoji"
 def emoji_items(project, w, h, measure):
     """Émojis à afficher : [(fichier png, x, y, taille, début, fin)] en pixels de la vidéo finale et en temps de la
     vidéo d'origine. Posé au-dessus de la phrase, il apparaît quand le mot clé est dit."""
-    if not project.emoji or not project.words:
+    if not project.words:
         return []
     from .emojis import pick
     cues = project.cues()
     out = []
     for n, (code, i) in pick(project, cues).items():
         cue = cues[n]
-        if project.cue_view(cue).st()["mode"] == "documentary":
+        if not project.cue_view(cue).st().get("emoji"):       # émojis : seulement les modèles faits pour
             continue
         _placed, em, box = layout(project, cue, w, h, measure)
         st = project.cue_view(cue).st()
