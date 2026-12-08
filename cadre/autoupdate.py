@@ -124,6 +124,7 @@ class Updater(QObject):
         self.relaunch_args, self.parent_window, self.log = relaunch_args, parent_window, log
         # à côté de l'app installée (même disque qu'elle), pas dans %APPDATA%
         self.folder = (Path(sys.executable).parent if installed() else Path(data_dir)) / "mises-a-jour"
+        self.old_folder = Path(data_dir) / "mises-a-jour"   # ancien emplacement (%APPDATA%, disque C)
         self.asking = self.working = False
         self.declined = None                     # version refusée : on ne redemande pas avant la suivante
         self.dialog = None
@@ -138,6 +139,16 @@ class Updater(QObject):
     def start(self):
         if not installed():
             return
+        if self.old_folder != self.folder and self.old_folder.is_dir():   # vieux installeurs restés sur C
+            for old in self.old_folder.glob("*"):
+                try:
+                    old.unlink()
+                except OSError:
+                    pass
+            try:
+                self.old_folder.rmdir()
+            except OSError:
+                pass
         for old in self.folder.glob("*"):        # installeur d'une mise à jour déjà faite : inutile de le garder
             if version_tuple(old.name) <= version_tuple(self.version):
                 try:
