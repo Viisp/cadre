@@ -262,9 +262,12 @@ def find_mic(saved, names):
 
 
 def build_command(ff, enc, fps, cursor, x, y, w, h, path, mic=None, mic_gain=1.0, port=None, sys_gain=1.0, sys_rate=48000, dda=None,
-                  codec="h264", quality="normal", max_h=0, audio_kbps=160):
+                  codec="h264", quality="normal", max_h=0, audio_kbps=160, loops=None):
     """Ligne de commande ffmpeg : image de l'écran, micro (DirectShow) et son de l'ordinateur (flux local), mixés dans un seul MP4.
-    dda = (output_idx, x, y) : capture par duplication du bureau sur cet écran ; None : capture GDI."""
+    dda = (output_idx, x, y) : capture par duplication du bureau sur cet écran ; None : capture GDI.
+    loops = [(port, fréquence)] : une entrée par sortie son enregistrée (port/sys_rate : une seule, ancienne forme)."""
+    if loops is None:
+        loops = [(port, sys_rate)] if port else []
     # ffmpeg ouvre ses entrées l'une après l'autre et chacune démarre à zéro. Le son d'abord (le micro met ~0,4 s à s'ouvrir),
     # l'image ensuite : avec ddagrab, c'est une source du graphe de filtres, qui démarre au moment où tout est ouvert, sur une
     # carte graphique déjà prête. L'image ouverte en premier donnait une première image figée puis un trou au début, et un son
@@ -277,10 +280,10 @@ def build_command(ff, enc, fps, cursor, x, y, w, h, path, mic=None, mic_gain=1.0
         # ffmpeg lit le micro par paquets irréguliers, et l'heure de lecture faisait couper le son ~3 fois par seconde
         cmd += ["-f", "dshow", *queue_args(1024), "-rtbufsize", "16M", "-audio_buffer_size", "50", "-i", f"audio={mic}"]
         inputs.append((len(inputs), mic_gain))
-    if port:
+    for lport, lrate in loops:
         # flux continu (les silences sont comblés à la source) : l'horodatage suit le nombre d'échantillons, à partir de la
         # connexion de ffmpeg, qui démarre l'image aussitôt après
-        cmd += ["-f", "s16le", *queue_args(1024), "-ar", str(sys_rate), "-ac", "2", "-i", f"tcp://127.0.0.1:{port}"]
+        cmd += ["-f", "s16le", *queue_args(1024), "-ar", str(lrate), "-ac", "2", "-i", f"tcp://127.0.0.1:{lport}"]
         inputs.append((len(inputs), sys_gain))
     chain = video_filters(enc, bool(dda), scaled_size(w, h, max_h))
     if dda:
@@ -296,8 +299,8 @@ def build_command(ff, enc, fps, cursor, x, y, w, h, path, mic=None, mic_gain=1.0
     if inputs:
         # micro et son de l'ordinateur calés sur l'image : une petite dérive d'horloge est rattrapée en douceur
         parts = [f"[{i}:a]volume={g:g},aresample=48000:async=1000[a{i}]" for i, g in inputs]
-        if len(inputs) == 2:
-            parts.append("[a0][a1]amix=inputs=2:duration=longest:normalize=0[aout]")
+        if len(inputs) >= 2:
+            parts.append("".join(f"[a{i}]" for i, _ in inputs) + f"amix=inputs={len(inputs)}:duration=longest:normalize=0[aout]")
             out = "[aout]"
         else:
             out = f"[a{inputs[0][0]}]"
@@ -310,6 +313,23 @@ def build_command(ff, enc, fps, cursor, x, y, w, h, path, mic=None, mic_gain=1.0
                   "-movflags", "+frag_keyframe+delay_moov+default_base_moof", "-flush_packets", "1", path]
 
 
+def list_outputs():
+    """Sorties son de Windows qu'on peut enregistrer (ex. les sorties Game, Chat, Media de SteelSeries Sonar). Liste vide si
+    impossible."""
+    try:
+        import pyaudiowpatch as pa
+
+        p = pa.PyAudio()
+        try:
+            names = [d["name"].replace(" [Loopback]", "") for d in p.get_loopback_device_info_generator()]
+        finally:
+            p.terminate()
+    except Exception as e:
+        log(f"sorties son illisibles : {e}")
+        return []
+    return list(dict.fromkeys(names))
+
+
 class Loopback(threading.Thread):
     """Son de l'ordinateur (WASAPI loopback, comme OBS) envoyé à ffmpeg par une connexion locale (ffmpeg vient s'y brancher).
     Le périphérique est lu dans son propre format (souvent 48 ou 96 kHz, 2 à 8 canaux), ramené en stéréo. Windows n'envoie rien
@@ -317,9 +337,9 @@ class Loopback(threading.Thread):
 
     BEHIND = 0.12                                      # retard toléré avant de combler par du silence (s)
 
-    def __init__(self, gain=1.0):
+    def __init__(self, gain=1.0, device=None):
         super().__init__(daemon=True)
-        self.gain = gain
+        self.gain, self.device = gain, device              # device : nom de la sortie, None = sortie par défaut
         self.server = socket.socket()
         self.server.bind(("127.0.0.1", 0))
         self.server.listen(1)
@@ -346,7 +366,14 @@ class Loopback(threading.Thread):
         import pyaudiowpatch as pa
 
         self.pa = pa.PyAudio()
-        dev = self.pa.get_default_wasapi_loopback()
+        dev = None
+        if self.device:
+            dev = next((d for d in self.pa.get_loopback_device_info_generator()
+                        if d["name"].replace(" [Loopback]", "") == self.device), None)
+            if dev is None:
+                raise OSError(f"sortie « {self.device} » introuvable")
+        else:
+            dev = self.pa.get_default_wasapi_loopback()
         self.rate, self.channels = int(dev["defaultSampleRate"]), max(1, int(dev["maxInputChannels"]))
         self.stream = self.pa.open(format=pa.paFloat32, channels=self.channels, rate=self.rate, input=True,
                                    input_device_index=dev["index"], frames_per_buffer=int(self.rate * 0.02),
@@ -481,6 +508,7 @@ class Recorder(QObject):
         self.active = False
         self._thread = None
         self.loop = None
+        self.loops = []
         self.audio = ""              # « micro + son », « micro », « son » ou vide
         self.notice = ""             # message à montrer si une source audio a dû être abandonnée
 
@@ -502,22 +530,23 @@ class Recorder(QObject):
         elif saved and mic != saved:
             log(f"micro renommé par Windows : « {saved} » devient « {mic} »")
             self.cfg.set("rec_mic", mic)
-        self.loop = None
+        self.loops = []
         if self.cfg["rec_system"]:
-            loop = Loopback(self.cfg["rec_sys_gain"])
-            loop.start()
-            loop.ready.wait(4)
-            if loop.error or not loop.ready.is_set() or not loop.is_alive():
-                log(f"son de l'ordinateur indisponible : {loop.error}")
-                self.notice = "Son de l'ordinateur indisponible : enregistré sans."
-                loop.close()
-            else:
-                self.loop = loop
-        self.audio = " + ".join(t for t, on in (("micro", bool(mic)), ("son", self.loop is not None)) if on)
+            for device in (self.cfg["rec_outputs"] or [None]):     # une ou plusieurs sorties, ou celle par défaut
+                loop = Loopback(self.cfg["rec_sys_gain"], device)
+                loop.start()
+                loop.ready.wait(4)
+                if loop.error or not loop.ready.is_set() or not loop.is_alive():
+                    log(f"son de l'ordinateur indisponible ({device or 'par défaut'}) : {loop.error}")
+                    self.notice = f"Son « {device or 'par défaut'} » indisponible : enregistré sans."
+                    loop.close()
+                else:
+                    self.loops.append(loop)
+        self.loop = self.loops[0] if self.loops else None
+        self.audio = " + ".join(t for t, on in (("micro", bool(mic)), ("son", bool(self.loops))) if on)
         dda = dda_target(x, y, w, h) if detect_dda(enc) else None
         cmd = build_command(ff, enc, self.cfg["fps"], self.cfg["cursor"], x, y, w, h, path, mic=mic, mic_gain=self.cfg["rec_mic_gain"],
-                            port=self.loop.port if self.loop else None, sys_gain=1.0,
-                            sys_rate=self.loop.rate if self.loop else 48000, dda=dda, codec=self.cfg["rec_codec"],
+                            loops=[(lp.port, lp.rate) for lp in self.loops], dda=dda, codec=self.cfg["rec_codec"],
                             quality=self.cfg["rec_quality"], max_h=self.cfg["rec_height"], audio_kbps=self.cfg["rec_audio_kbps"])
         log(f"enregistrement : {w}x{h} en ({x},{y}), {self.cfg['fps']} i/s, {enc}, "
             f"capture {'ddagrab écran ' + str(dda[0]) if dda else 'gdigrab'}, {self.cfg['rec_codec']} {self.cfg['rec_quality']} "
@@ -564,8 +593,8 @@ class Recorder(QObject):
         self._poll.stop()
         duration = time.time() - (self.t0 or time.time())
         proc, path = self.proc, self.path
-        if self.loop:
-            self.loop.close()                            # fin du flux audio, puis arrêt propre de ffmpeg
+        for loop in self.loops:
+            loop.close()                                 # fin du flux audio, puis arrêt propre de ffmpeg
 
         def finish():
             try:

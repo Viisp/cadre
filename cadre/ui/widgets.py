@@ -1,7 +1,9 @@
 """Composants maison : carte, ligne de réglage, interrupteur, contrôle segmenté, sélecteur, progression."""
+import re
+
 from PySide6.QtCore import Property, QEasingCurve, QPropertyAnimation, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPen
-from PySide6.QtWidgets import (QAbstractButton, QComboBox, QFrame, QHBoxLayout, QLabel,
+from PySide6.QtWidgets import (QAbstractButton, QComboBox, QFrame, QHBoxLayout, QLabel, QMenu,
                                QPushButton, QSizePolicy, QVBoxLayout, QWidget)
 
 from . import icons
@@ -277,6 +279,51 @@ class Select(QComboBox):
 
     def wheelEvent(self, e):
         e.ignore()
+
+
+class _StickyMenu(QMenu):
+    """Menu qui reste ouvert quand on coche une case : on peut en choisir plusieurs d'affilée."""
+
+    def mouseReleaseEvent(self, e):
+        act = self.activeAction()
+        if act is not None and act.isCheckable():
+            act.trigger()
+            return
+        super().mouseReleaseEvent(e)
+
+
+class MultiSelect(Select):
+    """Liste où l'on coche une ou plusieurs entrées. Rien de coché = `empty` (ex. « Sortie par défaut »).
+    load() fournit la liste au moment d'ouvrir (elle peut changer : appareil branché, Sonar lancé…)."""
+    changed = Signal(list)
+
+    def __init__(self, load, value, empty, width=330):
+        super().__init__([], None, width)
+        self.load, self.value, self.empty = load, list(value), empty
+        self._refresh()
+
+    def _refresh(self):
+        self.clear()
+        short = [re.sub(r"\s*\(.*\)$", "", v) for v in self.value]      # « … (SteelSeries Sonar Virtual Audio Device) » en moins
+        self.addItem(" + ".join(short) if short else self.empty)
+
+    def showPopup(self):
+        names = self.load()
+        menu = _StickyMenu(self)
+        menu.setMinimumWidth(self.width())
+        for n in list(dict.fromkeys(names + self.value)):
+            act = menu.addAction(n if n in names else f"{n} (absent)")
+            act.setCheckable(True)
+            act.setChecked(n in self.value)
+            act.toggled.connect(lambda on, v=n: self._toggle(v, on))
+        if not names:
+            menu.addAction("Aucune sortie trouvée").setEnabled(False)
+        menu.exec(self.mapToGlobal(self.rect().bottomLeft()))
+
+    def _toggle(self, name, on):
+        self.value = [v for v in self.value if v != name] + ([name] if on else [])
+        self._refresh()
+        self.changed.emit(list(self.value))
 
 
 class Progress(QWidget):

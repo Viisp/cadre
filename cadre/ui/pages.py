@@ -12,7 +12,7 @@ from ..history import ThumbJob, is_video, list_entries, new_signals
 from . import icons
 from .glass import GlassButton
 from .theme import C
-from .widgets import Card, Elided, Row, Segmented, Select, Toggle, button, label
+from .widgets import Card, Elided, MultiSelect, Row, Segmented, Select, Toggle, button, label
 from ..version import VERSION
 
 CARD_W, THUMB_W, THUMB_H, GAP = 232, 208, 128, 14
@@ -315,6 +315,10 @@ class RecordPage(QWidget):
         system_sound = Toggle(cfg["rec_system"])
         system_sound.toggled.connect(lambda v: self.cfg.set("rec_system", v))
         c_audio.add_row(Row("Son de l'ordinateur", "Ce que tu entends sur ton PC", system_sound, icon="audio"))
+        from ..recorder import list_outputs
+        outputs = MultiSelect(list_outputs, cfg["rec_outputs"], "Sortie par défaut")
+        outputs.changed.connect(lambda v: self.cfg.set("rec_outputs", v))
+        c_audio.add_row(Row("Sorties enregistrées", "Une ou plusieurs (ex. Sonar Game + Chat + Media)", outputs))
         self.sys_gain = Select([("50 %", 0.5), ("75 %", 0.75), ("100 %", 1.0)], cfg["rec_sys_gain"], 110)
         self.sys_gain.currentIndexChanged.connect(lambda _: self.cfg.set("rec_sys_gain", self.sys_gain.currentData()))
         c_audio.add_row(Row("Volume du son de l'ordinateur", "Baisse-le pour que ta voix reste bien audible", self.sys_gain))

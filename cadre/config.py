@@ -33,6 +33,7 @@ DEFAULTS = {
     "rec_system": False,        # son de l'ordinateur : désactivé par défaut (la capture loopback peut perturber certaines cartes audio virtuelles)
     "rec_mic_gain": 1.0,
     "rec_sys_gain": 1.0,
+    "rec_outputs": [],          # sorties enregistrées (noms Windows), vide = sortie par défaut
     "rec_sounds": True,         # petits sons au début et à la fin de l'enregistrement
     "fps": 60,                  # images par seconde de l'enregistrement vidéo : 30 | 60 | 120
     "rec_quality": "normal",    # light | normal | high | max (qualité constante, comme OBS)
