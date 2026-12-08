@@ -165,5 +165,10 @@ _pr.style = "documentary"
 _n = len(_pr.cues())
 _pr.set_text(_pr.cues()[0], "braquage\nje pars")
 assert len(_pr.cues()) == _n + 1, (_n, [c.words for c in _pr.cues()])
+_pr = _s.Project(words=[_s.Word(t, i * 0.3, i * 0.3 + 0.25) for i, t in enumerate("braquage je pars vite ici".split())])
+_pr.style = "documentary"
+_c = _pr.cues()[0]
+_pr.set_text(_c, " ".join(_pr.words[i].t for i in _c.words[:1]) + "\n" + " ".join(_pr.words[i].t for i in _c.words[1:2]))
+assert [len(c.words) for c in _pr.cues()][:2] == [1, 1], [c.words for c in _pr.cues()]
 assert all("key" not in v for v in _s.STYLES.values())
 print("OK Entrée coupe la phrase / une couleur par modèle")

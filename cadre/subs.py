@@ -296,9 +296,13 @@ class Project:
             for w in new:
                 w.o = copy.deepcopy(old[0].o)
         for k, w in enumerate(new):
-            w.br = k in breaks or (k == 0 and old[0].br)
+            w.br = k in breaks or (k == 0 and (old[0].br or bool(breaks)))
         self.words.extend(new)
         self.sort()
+        if breaks:                                    # les deux morceaux restent seuls : la phrase suivante
+            i = next(i for i, w in enumerate(self.words) if w is new[-1]) + 1     # ne se colle pas au 2e
+            if i < len(self.words):
+                self.words[i].br = True
 
     def count(self, word, exclude=()):
         k = norm(word)
