@@ -461,10 +461,7 @@ class SettingsPage(QWidget):
         hint = Segmented([("dot", "Point rouge"), ("line", "Liseré"), ("off", "Barre fixe")], cfg["rec_hint"])
         hint.changed.connect(lambda v: cfg.set("rec_hint", v))
         hint_row = Row("Barre pendant l'enregistrement", "Rangée : souris tout en haut pour l'afficher", hint)
-        hint_row.setToolTip("En plein écran, la barre (minuteur, Arrêter) reste cachée pour ne pas gêner. Monte la souris tout en haut "
-                            "au milieu de l'écran pour la faire apparaître ; elle se cache dès que la souris s'en va.\n"
-                            "Pendant qu'elle est cachée, un point rouge (ou un liseré) en haut de l'écran montre que ça filme.\n"
-                            "« Barre fixe » : la barre reste toujours affichée.")
+        hint_row.setToolTip("Barre cachée : souris tout en haut pour la voir.\nBarre fixe : toujours visible.")
         card4.add_row(hint_row)
         sounds = Toggle(cfg["rec_sounds"])
         sounds.toggled.connect(lambda v: cfg.set("rec_sounds", v))
