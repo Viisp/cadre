@@ -1,6 +1,7 @@
 """Sous-titres : mots horodatés, regroupés en phrases selon un style (modèles de Tom), mise en page, fichiers .ass / .srt.
 Aucune interface ici. La même mise en page sert à l'aperçu (QPainter) et à l'incrustation (ffmpeg + libass) :
 ce qu'on voit dans la fenêtre est ce qui sort dans la vidéo."""
+import copy
 import json
 import re
 from dataclasses import dataclass, field
@@ -40,6 +41,7 @@ class Word:
     t: str
     s: float
     e: float
+    o: dict = None       # réglages propres à cette phrase (style, size, accent, case, pos) ; None = ceux de la vidéo
 
 
 @dataclass
@@ -98,6 +100,18 @@ class Project:
             out.append((t, dur))
         return [(a, b) for a, b in out if b - a > 0.02]
 
+    # ---------- annuler (Ctrl+Z) ----------
+    FIELDS = ("style", "size", "accent", "pos", "case", "splits", "removed")
+
+    def snapshot(self):
+        return copy.deepcopy(([(w.t, w.s, w.e, w.o) for w in self.words], [getattr(self, f) for f in self.FIELDS]))
+
+    def restore(self, snap):
+        words, vals = copy.deepcopy(snap)
+        self.words = [Word(*w) for w in words]
+        for f, v in zip(self.FIELDS, vals):
+            setattr(self, f, v)
+
     # ---------- fichier à côté de la vidéo ----------
     @staticmethod
     def path_for(video):
@@ -105,7 +119,7 @@ class Project:
         return p.with_name(p.stem + ".sous-titres.json")
 
     def save(self, video):
-        d = dict(words=[[w.t, round(w.s, 3), round(w.e, 3)] for w in self.words], style=self.style, size=self.size,
+        d = dict(words=[[w.t, round(w.s, 3), round(w.e, 3)] + ([w.o] if w.o else []) for w in self.words], style=self.style, size=self.size,
                  accent=self.accent, pos=self.pos, case=self.case,
                  splits=self.splits, removed=self.removed)
         self.path_for(video).write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
@@ -117,7 +131,7 @@ class Project:
             return None
         try:
             d = json.loads(p.read_text(encoding="utf-8"))
-            pr = cls(words=[Word(t, s, e) for t, s, e in d.get("words", [])])
+            pr = cls(words=[Word(*w[:3], w[3] if len(w) > 3 else None) for w in d.get("words", [])])
             pr.style = d.get("style") if d.get("style") in STYLES else DEFAULT_STYLE
             pr.size = float(d.get("size", 1.0))
             pr.accent = d.get("accent", "")
@@ -137,7 +151,45 @@ class Project:
         return s
 
     def cues(self, style=None):
-        return group(self.words, style or self.st())
+        return group(self, style)
+
+    # ---------- réglages par phrase (« Appliquer à toutes » décoché, comme CapCut) ----------
+    OVERRIDES = ("style", "size", "accent", "case", "pos")
+
+    def view(self, o):
+        """Réglages vus par une phrase : ceux de la vidéo, remplacés par ceux de la phrase."""
+        if not o:
+            return self
+        v = copy.copy(self)
+        for k, val in o.items():
+            if k in self.OVERRIDES:
+                setattr(v, k, val)
+        if "style" in o and "accent" not in o:
+            v.accent = ""
+        return v
+
+    def cue_view(self, cue):
+        return self.view(self.words[cue.words[0]].o)
+
+    def set_all(self, key, value):
+        """Réglage pour toute la vidéo : il remplace aussi celui des phrases réglées à part."""
+        setattr(self, key, value)
+        if key == "style":
+            self.accent = ""
+        for w in self.words:
+            if w.o:
+                w.o.pop(key, None)
+                if key == "style":
+                    w.o.pop("accent", None)
+                w.o = w.o or None
+
+    def set_cue(self, cue, key, value):
+        for i in cue.words:
+            w = self.words[i]
+            w.o = dict(w.o or {})
+            w.o[key] = value
+            if key == "style":
+                w.o.pop("accent", None)
 
     # ---------- modifications (les phrases sont recalculées à partir des mots) ----------
     def sort(self):
@@ -154,11 +206,29 @@ class Project:
         if not tokens:
             return
         if len(tokens) == len(old):
-            new = [Word(t, w.s, w.e) for t, w in zip(tokens, old)]
+            new = [Word(t, w.s, w.e, w.o) for t, w in zip(tokens, old)]
         else:
             new = spread(tokens, start, end)
+            for w in new:
+                w.o = copy.deepcopy(old[0].o)
         self.words.extend(new)
         self.sort()
+
+    def count(self, word, exclude=()):
+        k = norm(word)
+        return sum(1 for n, w in enumerate(self.words) if n not in exclude and norm(w.t) == k)
+
+    def replace_all(self, old, new):
+        """Remplace un mot partout (même mot sans tenir compte des majuscules ni de la ponctuation) ;
+        la ponctuation de chaque endroit est gardée. Renvoie le nombre de remplacements."""
+        k, n = norm(old), 0
+        core = new.strip(PUNCT)
+        for w in self.words:
+            if norm(w.t) == k and w.t.strip(PUNCT) != core:
+                end = w.t[len(w.t.rstrip(PUNCT)):]
+                w.t = core + end
+                n += 1
+        return n
 
     def shift(self, cue, dt, lo=0.0, hi=None):
         ws = [self.words[i] for i in cue.words]
@@ -183,6 +253,13 @@ class Project:
     def add(self, t, text="Texte", dur=1.2):
         self.words.extend(spread(text.split() or ["Texte"], t, t + dur))
         self.sort()
+
+
+PUNCT = ",.;:!?…«»\"'()"
+
+
+def norm(t):
+    return t.strip(PUNCT).lower()
 
 
 def merge(ranges):
@@ -217,16 +294,21 @@ def spread(tokens, start, end):
     return out
 
 
-def group(words, st):
-    """Phrases affichées ensemble : coupées par le nombre de mots, de lettres, un silence ou une fin de phrase."""
+def group(project, force=None):
+    """Phrases affichées ensemble : coupées par le nombre de mots, de lettres, un silence, une fin de phrase,
+    ou un changement de réglages propres. force : style imposé (fichier .srt)."""
+    words = project.words
     cues, cur, chars = [], [], 0
+    st = force or project.st()
     for i, w in enumerate(words):
         if cur:
             prev = words[cur[-1]]
-            if (len(cur) >= st["max_words"] or chars + 1 + len(w.t) > st["max_chars"] or w.s - prev.e > GAP_BREAK
+            if (len(cur) >= st["max_words"] or (not force and w.o != words[cur[0]].o) or chars + 1 + len(w.t) > st["max_chars"] or w.s - prev.e > GAP_BREAK
                     or re.search(r"[.!?…]$", prev.t)):
                 cues.append(cur)
                 cur, chars = [], 0
+        if not cur and not force:
+            st = project.view(w.o).st()
         cur.append(i)
         chars += len(w.t) + (1 if chars else 0)
     if cur:
@@ -260,6 +342,7 @@ class Placed:
 
 def layout(project, cue, w, h, measure):
     """Place les mots d'une phrase. measure(texte, em, weight) -> largeur en pixels. Renvoie (mots, em, boîte)."""
+    project = project.cue_view(cue)
     st = project.st()
     k = scale_for(w, h)
     em = st["size"] * k * project.size
@@ -336,7 +419,6 @@ def ass_alpha(opacity):
 
 def to_ass(project, w, h, measure, keep):
     """Fichier ASS (libass) pour une vidéo w x h. keep : parties gardées de la vidéo (voir Project.keep)."""
-    st = project.st()
     head = [
         "[Script Info]", "ScriptType: v4.00+", f"PlayResX: {w}", f"PlayResY: {h}", "WrapStyle: 2",
         "ScaledBorderAndShadow: yes", "YCbCr Matrix: TV.709", "",
@@ -350,17 +432,21 @@ def to_ass(project, w, h, measure, keep):
                     "7,0,0,0,1")
     head += ["", "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"]
     ev = []
-    sname = f"W{st['weight']}"
-    white, accent = ass_color("#FFFFFF"), ass_color(st["accent"])
+    white = ass_color("#FFFFFF")
+    cur = {}
 
     def add(layer, a, b, tags, text):
         for x, y in pieces(a, b, keep):
-            ev.append(f"Dialogue: {layer},{ass_time(x)},{ass_time(y)},{sname},,0,0,0,,{{{tags}}}{text}")
+            ev.append(f"Dialogue: {layer},{ass_time(x)},{ass_time(y)},{cur['sname']},,0,0,0,,{{{tags}}}{text}")
 
-    for cue in project.cues(st):
+    for cue in project.cues():
         placed, em, box = layout(project, cue, w, h, measure)
+        view = project.cue_view(cue)
+        st = view.st()
+        cur["sname"] = f"W{st['weight']}"
+        accent = ass_color(st["accent"])
         fs = em * ASS_K
-        bord = st["stroke"] * project.size * scale_for(w, h) / 2
+        bord = st["stroke"] * view.size * scale_for(w, h) / 2
 
         def word_tags(p, color, extra=""):
             return (f"\\an7\\pos({p.x:.1f},{p.base - em * WIN_ASCENT:.1f})\\fs{fs:.1f}\\bord{bord:.1f}\\shad0"
@@ -397,7 +483,7 @@ def to_ass(project, w, h, measure, keep):
                     add(1, a, b, word_tags(p, white, extra), p.text)
             if mode == "underlined":
                 p = placed[k]
-                bh = st["bar"] * project.size * scale_for(w, h)
+                bh = st["bar"] * view.size * scale_for(w, h)
                 add(0, a, b, f"\\an7\\pos({p.x:.1f},{p.base + em * 0.12:.1f})\\p1\\bord0\\shad0\\1c{accent}"
                     f"\\fscx0\\t(0,200,\\fscx100)", f"m 0 0 l {p.w:.1f} 0 {p.w:.1f} {bh:.1f} 0 {bh:.1f}")
     return "\n".join(head + ev) + "\n"
@@ -411,7 +497,7 @@ def srt_time(t):
 def to_srt(project, keep):
     """Fichier .srt classique (phrases de 44 lettres au plus), lisible par YouTube, TikTok, Premiere, VLC…"""
     out, n = [], 0
-    for cue in group(project.words, STYLES["documentary"]):
+    for cue in group(project, STYLES["documentary"]):
         p = pieces(cue.start, cue.end, keep)
         if not p or p[-1][1] - p[0][0] < 0.05:
             continue

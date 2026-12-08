@@ -103,3 +103,37 @@ for _ in range(30):
 win.grab().save(str(tmp / "montage.png"))
 win.close()
 print("OK", tmp)
+
+# « Appliquer à tous »
+pr = subs.Project(words=[subs.Word(t, i, i + 0.5) for i, t in enumerate(["Mbape,", "a", "marqué.", "mbape!", "oui"])])
+assert pr.count("Mbape", {0}) == 1
+assert pr.replace_all("Mbape", "Mbappé") == 2 and [w.t for w in pr.words][:4] == ["Mbappé,", "a", "marqué.", "Mbappé!"]
+print("OK remplacer partout")
+
+# Ctrl+Z
+win = MontageWindow(src)
+n0 = len(win.project.words)
+win.project.add(1.0, "Nouveau"); win._touched(); win._last_push = 0
+win.project.split(2.5, 6.0); win._touched()
+win.undo(); assert 2.5 not in win.project.splits and len(win.project.words) == n0 + 1
+win.undo(); assert len(win.project.words) == n0
+win.redo(); assert len(win.project.words) == n0 + 1
+win.close()
+print("OK annuler")
+
+# réglages par phrase (Appliquer à toutes décoché)
+pr = subs.Project(words=[subs.Word(t, i * 0.4, i * 0.4 + 0.3) for i, t in enumerate("un deux trois. quatre cinq six.".split())])
+c = pr.cues()
+pr.set_cue(c[1], "style", "documentary"); pr.set_cue(c[1], "size", 1.4)
+c = pr.cues()
+assert pr.cue_view(c[-1]).style == "documentary" and pr.cue_view(c[0]).style == "rob-run"
+ass = subs.to_ass(pr, 1080, 1920, subs.qt_measure, [(0, 3)])
+assert "\\p1" in ass                                   # boîte du style documentaire pour la 2e phrase seulement
+pr.set_all("style", "underlined")
+assert all(not w.o or "style" not in w.o for w in pr.words) and pr.cue_view(pr.cues()[-1]).size == 1.4
+pr.save(src); assert subs.Project.load(src).words[-1].o == {"size": 1.4}
+win = MontageWindow(src)
+win.all_toggle.setChecked(False); win.bar.sel_cue = 0; win.size_sl.setValue(120)
+assert win.project.cue_view(win.project.cues()[0]).size == 1.2 and win.project.size == 1.0
+win.close()
+print("OK par phrase")

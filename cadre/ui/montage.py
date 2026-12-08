@@ -1,6 +1,7 @@
 """Fenêtre « Montage » (ouverte après chaque film) : aperçu, mini timeline avec ciseau, sous-titres automatiques
 avec les styles de Tom, format TikTok 9:16, export."""
 import copy
+import time
 from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, QUrl, Signal
@@ -56,6 +57,8 @@ class Preview(QWidget):
         self.t = 0.0
         self._drag = None
         self._sub_rect = QRectF()     # zone des sous-titres affichés, en coordonnées de la fenêtre
+        self._cue = None
+        self.apply_all = True
         self.setMouseTracking(True)
 
     def set_frame(self, img):
@@ -118,8 +121,10 @@ class Preview(QWidget):
         cue = next((c for c in pr.cues() if c.start <= self.t < c.end), None)
         if cue is None or pr.is_removed(self.t):
             return
-        st = pr.st()
         placed, em, box = subs.layout(pr, cue, W, H, subs.qt_measure)
+        self._cue = cue
+        view = pr.cue_view(cue)
+        st = view.st()
         k = rect.width() / W
         p.save()
         p.setClipRect(rect)
@@ -127,7 +132,7 @@ class Preview(QWidget):
         p.scale(k, k)
         mode = st["mode"]
         act = subs.active_word(cue, pr.words, self.t)
-        scale = subs.scale_for(W, H) * pr.size
+        scale = subs.scale_for(W, H) * view.size
         if mode == "documentary":
             r, g, b, a = st["box"]
             p.fillRect(QRectF(*box), QColor(r, g, b, int(a * 255)))
@@ -166,8 +171,9 @@ class Preview(QWidget):
             return
         if self._sub_rect.contains(e.position()):
             rect, W, H = self.out_frame()
-            pos = self.project.pos or subs.default_pos(self.project.st(), W, H)
-            self._drag = ("subs", e.position(), list(pos))
+            view = self.project.cue_view(self._cue)
+            pos = view.pos or subs.default_pos(view.st(), W, H)
+            self._drag = ("subs", e.position(), list(pos), self._cue)
             self.setCursor(Qt.ClosedHandCursor)
         elif self.tiktok and self.src_size:
             self._drag = ("box", e.position(), list(self.center))
@@ -180,14 +186,18 @@ class Preview(QWidget):
             self.setToolTip("Glisse pour déplacer les sous-titres" if over else "")
             self.update()
             return
-        kind, start, c0 = self._drag
+        kind, start, c0 = self._drag[:3]
         d = e.position() - start
         if kind == "subs":
             rect, W, H = self.out_frame()
-            self.project.pos = [min(0.95, max(0.05, c0[0] + d.x() / rect.width())),
-                                min(0.97, max(0.03, c0[1] + d.y() / rect.height()))]
-            if abs(self.project.pos[0] - 0.5) < 0.015:            # aimant : bien centré
-                self.project.pos[0] = 0.5
+            pos = [min(0.95, max(0.05, c0[0] + d.x() / rect.width())),
+                   min(0.97, max(0.03, c0[1] + d.y() / rect.height()))]
+            if abs(pos[0] - 0.5) < 0.015:                     # aimant : bien centré
+                pos[0] = 0.5
+            if self.apply_all:
+                self.project.set_all("pos", pos)
+            else:
+                self.project.set_cue(self._drag[3], "pos", pos)
             self.update()
             self.subs_moved.emit()
             return
@@ -508,6 +518,9 @@ class MontageWindow(QWidget):
         self.progress.hide()
         lay.addWidget(self.progress)
 
+        QShortcut(QKeySequence.Undo, self, self.undo)
+        QShortcut(QKeySequence("Ctrl+Y"), self, self.redo)
+        QShortcut(QKeySequence("Ctrl+Shift+Z"), self, self.redo)
         QShortcut(QKeySequence(Qt.Key_Space), self, self.toggle_play)
         QShortcut(QKeySequence(Qt.Key_S), self, self.split_here)
         QShortcut(QKeySequence(Qt.Key_Delete), self, self.toggle_segment)
@@ -535,6 +548,7 @@ class MontageWindow(QWidget):
             self._still.timeout.connect(self._load_still)
             QTimer.singleShot(0, lambda: self._duration(int((media_duration(path) or 0) * 1000)))
         self.preview.src_size = video_size(path)
+        self._undo, self._redo, self._last_push = [self.project.snapshot()], [], 0.0
         self._refresh_subs()
 
     # ---------- panneau des sous-titres ----------
@@ -562,6 +576,14 @@ class MontageWindow(QWidget):
         self.sub_progress.hide()
         v.addWidget(self.sub_progress)
 
+        ra = QHBoxLayout()
+        ra.addWidget(label("Appliquer à toutes les phrases", "muted"))
+        ra.addStretch()
+        self.all_toggle = Toggle(True)
+        self.all_toggle.setToolTip("Activé : les réglages changent toutes les phrases. Désactivé : seulement la phrase choisie.")
+        self.all_toggle.toggled.connect(self._all_changed)
+        ra.addWidget(self.all_toggle)
+        v.addLayout(ra)
         v.addWidget(label("Style", "muted"))
         self.style_sel = Select([(s["label"], k) for k, s in subs.STYLES.items()], self.project.style, 320)
         self.style_sel.currentIndexChanged.connect(self._style_changed)
@@ -590,6 +612,11 @@ class MontageWindow(QWidget):
         self.list.itemChanged.connect(self._item_edited)
         self.list.currentRowChanged.connect(self._row_changed)
         v.addWidget(self.list, 1)
+        self.apply_btn = button("", "secondary", compact=True)
+        self.apply_btn.setToolTip("Fait la même correction partout dans la vidéo")
+        self.apply_btn.clicked.connect(self._apply_all)
+        self.apply_btn.hide()
+        v.addWidget(self.apply_btn)
         r2 = QHBoxLayout()
         add = button("Ajouter", "ghost", compact=True, icon="text")
         add.setToolTip("Ajoute une phrase à la tête de lecture")
@@ -627,6 +654,39 @@ class MontageWindow(QWidget):
         self._update_keep()
 
     def _touched(self):
+        """Après chaque modification : sauvegarde différée et point d'annulation (une série rapide, comme un
+        glisser, ne compte qu'une fois)."""
+        self._save_timer.start()
+        snap = self.project.snapshot()
+        if snap == self._undo[-1]:
+            return
+        now = time.monotonic()
+        if now - self._last_push < 0.6 and len(self._undo) > 1:
+            self._undo[-1] = snap
+        else:
+            self._undo.append(snap)
+            del self._undo[:-200]
+        self._last_push = now
+        self._redo.clear()
+
+    def undo(self):
+        if len(self._undo) > 1:
+            self._redo.append(self._undo.pop())
+            self._restore(self._undo[-1])
+
+    def redo(self):
+        if self._redo:
+            self._undo.append(self._redo.pop())
+            self._restore(self._undo[-1])
+
+    def _restore(self, snap):
+        self.project.restore(snap)
+        self._last_push = 0.0
+        self._sync_controls()
+        self.apply_btn.hide()
+        self.bar.sel_seg = None
+        self._seg_selected()
+        self._refresh_subs()
         self._save_timer.start()
 
     def _save(self):
@@ -673,33 +733,60 @@ class MontageWindow(QWidget):
         self.sub_status.setText(text)
         self._refresh_subs()
 
-    def _style_changed(self):
-        self.project.style = self.style_sel.currentData()
-        self.project.accent = ""
+    # réglages : toute la vidéo (« Appliquer à toutes ») ou seulement la phrase choisie, comme CapCut
+    def _sel_cue(self):
+        cues = self.bar.cues
+        return cues[self.bar.sel_cue] if 0 <= self.bar.sel_cue < len(cues) else None
+
+    def _cur_view(self):
+        cue = None if self.all_toggle.isChecked() else self._sel_cue()
+        return self.project.cue_view(cue) if cue else self.project
+
+    def _set(self, key, value):
+        if self.all_toggle.isChecked():
+            self.project.set_all(key, value)
+        else:
+            cue = self._sel_cue()
+            if cue is None:
+                self.sub_status.setText("Choisis d'abord une phrase (dans la liste ou sur la timeline).")
+                self._sync_controls()
+                return
+            self.project.set_cue(cue, key, value)
         self._update_color_btn()
-        self._refresh_subs(False)
+        self._refresh_subs()
         self._touched()
+
+    def _sync_controls(self):
+        v = self._cur_view()
+        for w, val in ((self.style_sel, v.style), (self.case_sel, v.case)):
+            w.blockSignals(True)
+            w.set_data(val)
+            w.blockSignals(False)
+        self.size_sl.blockSignals(True)
+        self.size_sl.setValue(int(v.size * 100))
+        self.size_sl.blockSignals(False)
+        self._update_color_btn()
+
+    def _all_changed(self, on):
+        self.preview.apply_all = on
+        self._sync_controls()
+
+    def _style_changed(self):
+        self._set("style", self.style_sel.currentData())
 
     def _size_changed(self, v):
-        self.project.size = v / 100
-        self.preview.update()
-        self._touched()
+        self._set("size", v / 100)
 
     def _case_changed(self):
-        self.project.case = self.case_sel.currentData()
-        self.preview.update()
-        self._touched()
+        self._set("case", self.case_sel.currentData())
 
     def _pick_color(self):
-        c = QColorDialog.getColor(QColor(self.project.st()["accent"]), self, "Couleur du mot en cours")
+        c = QColorDialog.getColor(QColor(self._cur_view().st()["accent"]), self, "Couleur du mot en cours")
         if c.isValid():
-            self.project.accent = c.name()
-            self._update_color_btn()
-            self.preview.update()
-            self._touched()
+            self._set("accent", c.name())
 
     def _update_color_btn(self):
-        self.color_btn.setStyleSheet(f"background: {self.project.st()['accent']}; border-radius: 15px;")
+        self.color_btn.setStyleSheet(f"background: {self._cur_view().st()['accent']}; border-radius: 15px;")
 
     def _show_changed(self, on):
         self.preview.show_subs = on
@@ -709,8 +796,30 @@ class MontageWindow(QWidget):
         row = self.list.row(item)
         cues = self.project.cues()
         if 0 <= row < len(cues):
+            old = [self.project.words[i].t for i in cues[row].words]
+            new = item.text().split()
+            self._pending = None
+            if len(old) == len(new):                 # un mot corrigé : proposer la même correction partout
+                for a, b in zip(old, new):
+                    if subs.norm(a) != subs.norm(b) and subs.norm(a):
+                        n = self.project.count(a, set(cues[row].words))
+                        if n:
+                            self._pending = (a, b)
+                            self.apply_btn.setText(f"Appliquer à tous : « {a.strip(subs.PUNCT)} » → "
+                                                   f"« {b.strip(subs.PUNCT)} » ({n} autre{'s' if n > 1 else ''})")
+                        break
+            self.apply_btn.setVisible(bool(self._pending))
             self.project.set_text(cues[row], item.text())
             QTimer.singleShot(0, self._refresh_subs)
+            self._touched()
+
+    def _apply_all(self):
+        if getattr(self, "_pending", None):
+            n = self.project.replace_all(*self._pending)
+            self.sub_status.setText(f"{n} mot{'s' if n > 1 else ''} corrigé{'s' if n > 1 else ''}.")
+            self._pending = None
+            self.apply_btn.hide()
+            self._refresh_subs()
             self._touched()
 
     def _row_changed(self, row):
@@ -719,6 +828,8 @@ class MontageWindow(QWidget):
             self.bar.sel_cue = row
             self.bar.set_pos(cues[row].start, follow=True)
             self._seek(cues[row].start + 0.01)
+            if not self.all_toggle.isChecked():
+                self._sync_controls()
 
     def _cue_clicked(self, n):
         if n <= -2:                                   # double-clic sur la timeline : corriger
@@ -729,6 +840,8 @@ class MontageWindow(QWidget):
         self.list.blockSignals(True)
         self.list.setCurrentRow(n)
         self.list.blockSignals(False)
+        if not self.all_toggle.isChecked():
+            self._sync_controls()
 
     def _timeline_changed(self):
         self.bar.cues = self.project.cues()
