@@ -34,39 +34,42 @@ def font_of(font, weight):
 
 # Les 4 modèles de Tom (D:\Claude\shorts-robrun\styles), pensés pour une vidéo 1080 x 1920.
 STYLES = {
-    "rob-run": dict(label="Rob Run", mode="karaoke", accent="#C6F135", size=72, y=1240, width=800, weight=900,
+    "rob-run": dict(label="Contour noir, mot dit en vert", mode="karaoke", accent="#C6F135", size=72, y=1240, width=800, weight=900,
                     stroke=12, max_chars=18, max_words=3),
-    "one-word": dict(label="Un mot", mode="one-word", accent="#C8F53C", size=83, y=1240, width=780, weight=800,
+    "one-word": dict(label="Un mot à la fois", mode="one-word", accent="#C8F53C", size=83, y=1240, width=780, weight=800,
                      stroke=8, max_chars=40, max_words=1, shadow=True),
-    "underlined": dict(label="Souligné", mode="underlined", accent="#FF7A59", size=59, y=1180, width=780, weight=800,
+    "underlined": dict(label="Mot dit souligné", mode="underlined", accent="#FF7A59", size=59, y=1180, width=780, weight=800,
                        stroke=0, max_chars=30, max_words=5, bar=15, upcoming=0.7),
-    "documentary": dict(label="Documentaire", mode="documentary", accent="#C8F53C", size=48, y=1240, width=780,
+    "documentary": dict(label="Phrase sur fond sombre", mode="documentary", accent="#C8F53C", size=48, y=1240, width=780,
                         weight=800, stroke=0, max_chars=44, max_words=8, box=(12, 12, 12, 0.62)),
     # styles faits pour Cadre (vidéos de tous les jours, pas que des jeux) : mots clés en couleur, mot dit animé
-    "pop": dict(label="Pop (mot qui saute)", mode="pop", font="montserrat", accent="#FFE14D", key="#4ADE80", size=78,
+    "pop": dict(label="Mot dit qui saute (jaune)", mode="pop", font="montserrat", accent="#FFE14D", key="#4ADE80", size=78,
                 y=1180, width=860, weight=900, stroke=10, max_chars=20, max_words=3, emoji=True),
-    "box": dict(label="Encadré (mot sur fond)", mode="box", font="poppins", accent="#F2542D", key="#FFE14D", size=64,
+    "box": dict(label="Mot dit sur fond orange", mode="box", font="poppins", accent="#F2542D", key="#FFE14D", size=64,
                 y=1200, width=860, weight=900, stroke=0, max_chars=24, max_words=4, space=1.5),
-    "neon": dict(label="Néon (lueur)", mode="neon", font="anton", accent="#22D3EE", key="#F472B6", size=88, y=1180,
+    "neon": dict(label="Néon lumineux", mode="neon", font="anton", accent="#22D3EE", key="#F472B6", size=88, y=1180,
                  width=860, weight=900, stroke=3, max_chars=18, max_words=3, upper=True),
     # inspirés des styles les plus vus sur TikTok / Reels / Shorts (recherche déc. 2026), recréés pour Cadre
-    "viral": dict(label="Viral (blanc, ombre douce)", mode="pop", font="montserrat", accent="#FFFFFF", size=92,
+    "viral": dict(label="Gros blanc + émoji", mode="pop", font="montserrat", accent="#FFFFFF", size=92,
                   y=1120, width=900, weight=900, stroke=0, glow=True, max_chars=16, max_words=2, upper=True,
                   emoji=True, emoji_below=True, emoji_size=1.7),
-    "impact": dict(label="Impact (jaune et vert)", mode="pop", font="montserrat", accent="#FFE600", key="#22C55E",
+    "impact": dict(label="Gros jaune + émoji", mode="pop", font="montserrat", accent="#FFE600", key="#22C55E",
                    size=84, y=1180, width=880, weight=900, stroke=14, max_chars=16, max_words=2, upper=True, emoji=True),
-    "titre": dict(label="Gros titre (BD)", mode="pop", font="bangers", accent="#FF3B30", key="#FFE14D", size=96,
+    "titre": dict(label="BD rouge + émoji", mode="pop", font="bangers", accent="#FF3B30", key="#FFE14D", size=96,
                   y=1180, width=880, weight=900, stroke=16, max_chars=16, max_words=2, upper=True, tilt=True, emoji=True),
-    "marker": dict(label="Surligneur", mode="box", font="montserrat", accent="#FFE14D", ink="#111111", size=64,
+    "marker": dict(label="Surligneur jaune", mode="box", font="montserrat", accent="#FFE14D", ink="#111111", size=64,
                    y=1200, width=860, weight=900, stroke=0, max_chars=24, max_words=4, space=1.5),
-    "minimal": dict(label="Minimal", mode="reveal", font="poppins", accent="#FFFFFF", size=56, y=1240, width=860,
+    "minimal": dict(label="Discret, mots qui s'allument", mode="reveal", font="poppins", accent="#FFFFFF", size=56, y=1240, width=860,
                     weight=800, stroke=0, shadow=True, upcoming=0.45, max_chars=34, max_words=6),
-    "cinema": dict(label="Cinéma (mot à mot)", mode="reveal", font="bebas", accent="#FFFFFF", size=92, y=1480,
+    "cinema": dict(label="Cinéma, mot à mot", mode="reveal", font="bebas", accent="#FFFFFF", size=92, y=1480,
                    width=900, weight=900, stroke=0, shadow=True, upcoming=0.0, spacing=6, max_chars=26, max_words=5,
                    upper=True),
 }
 for _s in STYLES.values():
     _s.setdefault("font", "montserrat")
+# ordre dans la liste : les plus utiles d'abord
+STYLES = {k: STYLES[k] for k in ("viral", "impact", "pop", "titre", "rob-run", "box", "marker", "underlined",
+                                  "one-word", "neon", "minimal", "cinema", "documentary")}
 DEFAULT_STYLE = "rob-run"
 CASES = {"asis": "Comme dit", "first": "Majuscule au début", "words": "Majuscule à chaque mot",
          "upper": "TOUT EN MAJUSCULES", "lower": "tout en minuscules"}
