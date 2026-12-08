@@ -78,7 +78,7 @@ class ThumbLabel(QLabel):
 class Shot(QFrame):
     """Une capture de l'historique : miniature et actions."""
 
-    def __init__(self, entry, on_delete):
+    def __init__(self, entry, on_delete, on_montage=None):
         super().__init__()
         self.entry = entry
         self.setObjectName("card")
@@ -94,6 +94,11 @@ class Shot(QFrame):
         lay.addWidget(Elided(f"{when}  ·  {fmt_size(entry.size)}", "faint"))
         row = QHBoxLayout()
         row.setSpacing(4)
+        if is_video(entry.path) and on_montage:
+            cut = button("", "ghost", compact=True, icon="scissors")
+            cut.setToolTip("Couper la vidéo, ou la mettre au format TikTok")
+            cut.clicked.connect(lambda: on_montage(entry.path))
+            row.addWidget(cut)
         for tip, icon, fn in (("Copier le fichier vidéo" if is_video(entry.path) else "Copier l'image", "copy", self._copy),
                               ("Afficher dans le dossier", "folder", lambda: system.reveal(entry.path)),
                               ("Mettre à la corbeille", "trash", lambda: on_delete(entry))):
@@ -122,6 +127,7 @@ class Shot(QFrame):
 
 class HistoryPage(QWidget):
     capture_requested = Signal()
+    montage_requested = Signal(str)
 
     def __init__(self, cfg):
         super().__init__()
@@ -182,7 +188,7 @@ class HistoryPage(QWidget):
                 grid.setAlignment(Qt.AlignLeft | Qt.AlignTop)
                 self.holder.addWidget(box)
                 self.sections.append((grid, []))
-            card = Shot(entry, self._delete)
+            card = Shot(entry, self._delete, self.montage_requested.emit)
             self.cards[entry.path] = card
             self.sections[-1][1].append(card)
             self.pool.start(ThumbJob(entry, self.signals))
@@ -469,6 +475,9 @@ class SettingsPage(QWidget):
         card4.add_row(hint_row)
         sounds = Toggle(cfg["rec_sounds"])
         sounds.toggled.connect(lambda v: cfg.set("rec_sounds", v))
+        montage = Toggle(cfg["rec_open_montage"])
+        montage.toggled.connect(lambda v: cfg.set("rec_open_montage", v))
+        card4.add_row(Row("Couper après l'enregistrement", "Ouvre la fenêtre pour couper le début, la fin ou faire une version TikTok", montage))
         card4.add_row(Row("Petits sons de début et de fin", "Un « ding » doux avant le démarrage et après l'arrêt, jamais dans la vidéo", sounds))
         self.enc_row = Row("Encodage", "Vérification en cours…")
         card4.add_row(self.enc_row)

@@ -78,6 +78,7 @@ def run():
     recorder = Recorder(cfg)
     state = {"overlay": None, "restore": False, "rec_restore": False}
     rec_ui = {"frame": None, "bar": None, "live": None, "region": None}
+    montages = {}
 
     def hotkey_text():
         return label_for(cfg["hotkey_vk"], cfg["hotkey_mods"], cfg["hotkey_label"])
@@ -268,11 +269,26 @@ def run():
         elif win.isVisible():
             win.history.refresh()
 
+    # ---------- mini montage ----------
+    def open_montage(path):
+        from .ui.montage import MontageWindow       # QtMultimedia chargé seulement quand on s'en sert
+        ed = montages.get(path)
+        if ed is None:
+            ed = MontageWindow(path)
+            montages[path] = ed
+            ed.destroyed.connect(lambda: montages.pop(path, None))
+            ed.exported.connect(lambda _p: win.history.refresh() if win.isVisible() else None)
+            ed.show()
+        ed.raise_()
+        ed.activateWindow()
+
     def on_rec_stopped(path, seconds):
         close_rec_ui()
         if cfg["rec_sounds"]:                            # le fichier est terminé : le « ding » de fin ne peut pas y figurer
             sounds.play("stop")
         tray.showMessage("Vidéo enregistrée", f"{Path(path).name}  ·  {int(seconds)} s", QSystemTrayIcon.Information, 3500)
+        if cfg["rec_open_montage"]:
+            QTimer.singleShot(200, lambda: open_montage(path))
 
     def on_rec_failed(message):
         close_rec_ui()
@@ -363,6 +379,7 @@ def run():
     server.newConnection.connect(on_second_launch)
     win.hidden_to_tray.connect(on_hidden_to_tray)
     win.history.capture_requested.connect(start_capture)
+    win.history.montage_requested.connect(open_montage)
     win.record.start_requested.connect(toggle_recording)
     win.settings.hotkey_changed.connect(on_hotkey_chosen)
     win.settings.rec_hotkey_changed.connect(on_rec_hotkey_chosen)

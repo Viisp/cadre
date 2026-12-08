@@ -42,6 +42,7 @@ DEFAULTS = {
     "rec_audio_kbps": 160,      # qualité du son : 128 | 160 | 320
     "cursor": True,             # montrer le curseur dans la vidéo
     "rec_hint": "dot",          # barre rangée pendant l'enregistrement : dot (point rouge) | line (liseré) | off (barre toujours là)
+    "rec_open_montage": True,   # après un enregistrement, ouvrir la fenêtre « Couper la vidéo »
     "tray_hint_shown": False,
     "auto_update": False,       # mise à jour de Cadre : False = demander « Mettre à jour ? », True = toute seule
 }

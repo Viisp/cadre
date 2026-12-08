@@ -20,7 +20,7 @@ Python 3.11 ou plus récent, Windows 10/11.
 
 ```powershell
 python -m venv .venv
-.\.venv\Scripts\python -m pip install PySide6-Essentials pillow numpy pyaudiowpatch
+.\.venv\Scripts\python -m pip install PySide6-Essentials PySide6-Addons pillow numpy pyaudiowpatch
 .\.venv\Scripts\pythonw main.py
 ```
 

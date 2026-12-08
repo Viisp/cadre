@@ -27,7 +27,7 @@ if (-not $iscc) { throw "Inno Setup 6 introuvable" }
 
 if (Test-Path build) { Remove-Item build -Recurse -Force }
 & $py -m PyInstaller --noconfirm --clean --windowed --name Cadre --icon "$root\assets\app.ico" `
-    --add-data "$root\assets\app.ico;assets" --add-data "$root\assets\logo.png;assets" --add-data "${Ffmpeg};bin" --add-data "$root\assets\sounds;assets/sounds" --collect-all pyaudiowpatch --hidden-import numpy `
+    --add-data "$root\assets\app.ico;assets" --add-data "$root\assets\logo.png;assets" --add-data "${Ffmpeg};bin" --add-data "$root\assets\sounds;assets/sounds" --collect-all pyaudiowpatch --hidden-import numpy --hidden-import PySide6.QtMultimedia `
     --distpath "$root\build\dist" --workpath "$root\build\work" --specpath "$root\build" main.py
 if ($LASTEXITCODE) { throw "PyInstaller a échoué" }
 
