@@ -578,13 +578,11 @@ class MontageWindow(QWidget):
         self.color_btn.setToolTip("Couleur du mot en cours")
         self.color_btn.clicked.connect(self._pick_color)
         r.addWidget(self.color_btn)
-        self.upper_btn = button("AA", "ghost", compact=True)
-        self.upper_btn.setCheckable(True)
-        self.upper_btn.setChecked(self.project.upper)
-        self.upper_btn.setToolTip("Tout en majuscules")
-        self.upper_btn.toggled.connect(self._upper_changed)
-        r.addWidget(self.upper_btn)
         v.addLayout(r)
+        self.case_sel = Select([(t, k) for k, t in subs.CASES.items()], self.project.case, 320)
+        self.case_sel.setToolTip("Majuscules")
+        self.case_sel.currentIndexChanged.connect(self._case_changed)
+        v.addWidget(self.case_sel)
 
         v.addWidget(label("Double-clic sur une phrase pour la corriger", "faint"))
         self.list = QListWidget()
@@ -687,8 +685,8 @@ class MontageWindow(QWidget):
         self.preview.update()
         self._touched()
 
-    def _upper_changed(self, on):
-        self.project.upper = on
+    def _case_changed(self):
+        self.project.case = self.case_sel.currentData()
         self.preview.update()
         self._touched()
 

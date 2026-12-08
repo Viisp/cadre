@@ -28,6 +28,8 @@ STYLES = {
                         weight=800, stroke=0, max_chars=44, max_words=8, box=(12, 12, 12, 0.62)),
 }
 DEFAULT_STYLE = "rob-run"
+CASES = {"asis": "Comme dit", "first": "Majuscule au début", "words": "Majuscule à chaque mot",
+         "upper": "TOUT EN MAJUSCULES", "lower": "tout en minuscules"}
 GAP_BREAK = 0.7          # silence qui coupe une phrase (s)
 LINGER = 0.3             # une phrase reste un peu après son dernier mot, sans chevaucher la suivante
 MIN_WORD = 0.08
@@ -54,7 +56,7 @@ class Project:
     size: float = 1.0            # multiplicateur de taille
     accent: str = ""             # vide = couleur du modèle
     pos: list = None             # [x, y] centre du bloc, en fraction de l'image ; None = place du modèle
-    upper: bool = False
+    case: str = "asis"         # asis | first | words | upper | lower (voir CASES)
     splits: list = field(default_factory=list)     # coups de ciseau (s)
     removed: list = field(default_factory=list)    # morceaux de vidéo enlevés [[début, fin], …]
 
@@ -104,7 +106,7 @@ class Project:
 
     def save(self, video):
         d = dict(words=[[w.t, round(w.s, 3), round(w.e, 3)] for w in self.words], style=self.style, size=self.size,
-                 accent=self.accent, pos=self.pos, upper=self.upper,
+                 accent=self.accent, pos=self.pos, case=self.case,
                  splits=self.splits, removed=self.removed)
         self.path_for(video).write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
 
@@ -120,7 +122,7 @@ class Project:
             pr.size = float(d.get("size", 1.0))
             pr.accent = d.get("accent", "")
             pr.pos = d.get("pos")
-            pr.upper = bool(d.get("upper", False))
+            pr.case = d.get("case") if d.get("case") in CASES else ("upper" if d.get("upper") else "asis")
             pr.splits = [float(x) for x in d.get("splits", [])]
             pr.removed = [[float(a), float(b)] for a, b in d.get("removed", [])]
             return pr
@@ -264,7 +266,7 @@ def layout(project, cue, w, h, measure):
     weight = st["weight"]
     limit = st["width"] * k * max(1.0, project.size)
     space = measure(" ", em, weight)
-    texts = [(i, shown(project, project.words[i].t)) for i in cue.words]
+    texts = [(i, shown(project, project.words[i].t, k == 0)) for k, i in enumerate(cue.words)]
     lines, cur, cur_w = [], [], 0.0
     for i, t in texts:
         tw = measure(t, em, weight)
@@ -292,9 +294,20 @@ def layout(project, cue, w, h, measure):
     return placed, em, box
 
 
-def shown(project, t):
+def shown(project, t, first=False):
+    """Texte affiché : sans virgules ni points en fin de mot (style TikTok), « ? » « ! » et « … » gardés ;
+    un nombre comme 3,5 reste intact."""
     t = t.replace("{", "(").replace("}", ")")
-    return t.upper() if project.upper else t
+    if not t.endswith("..."):
+        t = re.sub(r"[,.;:]+$", "", t) or t
+    c = project.case
+    if c == "upper":
+        return t.upper()
+    if c == "lower":
+        return t.lower()
+    if c == "words" or (c == "first" and first):
+        return t[:1].upper() + t[1:]
+    return t
 
 
 def active_word(cue, words, t):
