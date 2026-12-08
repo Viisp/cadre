@@ -42,20 +42,20 @@ STYLES = {
                        stroke=0, max_chars=30, max_words=5, bar=15, upcoming=0.7),
     "documentary": dict(label="Phrase sur fond sombre", mode="documentary", accent="#C8F53C", size=48, y=1240, width=780,
                         weight=800, stroke=0, max_chars=44, max_words=8, box=(12, 12, 12, 0.62)),
-    # styles faits pour Cadre (vidéos de tous les jours, pas que des jeux) : mots clés en couleur, mot dit animé
-    "pop": dict(label="Mot dit qui saute (jaune)", mode="pop", font="montserrat", accent="#FFE14D", key="#4ADE80", size=78,
+    # styles faits pour Cadre (vidéos de tous les jours, pas que des jeux) : une seule couleur par modèle (pas de mots clés en vert), mot dit animé
+    "pop": dict(label="Mot dit qui saute (jaune)", mode="pop", font="montserrat", accent="#FFE14D", size=78,
                 y=1180, width=860, weight=900, stroke=10, max_chars=20, max_words=3, emoji=True),
-    "box": dict(label="Mot dit sur fond orange", mode="box", font="poppins", accent="#F2542D", key="#FFE14D", size=64,
+    "box": dict(label="Mot dit sur fond orange", mode="box", font="poppins", accent="#F2542D", size=64,
                 y=1200, width=860, weight=900, stroke=0, max_chars=24, max_words=4, space=1.5),
-    "neon": dict(label="Néon lumineux", mode="neon", font="anton", accent="#22D3EE", key="#F472B6", size=88, y=1180,
+    "neon": dict(label="Néon lumineux", mode="neon", font="anton", accent="#22D3EE", size=88, y=1180,
                  width=860, weight=900, stroke=3, max_chars=18, max_words=3, upper=True),
     # inspirés des styles les plus vus sur TikTok / Reels / Shorts (recherche déc. 2026), recréés pour Cadre
     "viral": dict(label="Gros blanc + émoji", mode="pop", font="montserrat", accent="#FFFFFF", size=92,
                   y=1120, width=900, weight=900, stroke=0, glow=True, max_chars=16, max_words=2, upper=True,
                   emoji=True, emoji_below=True, emoji_size=1.7),
-    "impact": dict(label="Gros jaune + émoji", mode="pop", font="montserrat", accent="#FFE600", key="#22C55E",
+    "impact": dict(label="Gros jaune + émoji", mode="pop", font="montserrat", accent="#FFE600",
                    size=84, y=1180, width=880, weight=900, stroke=14, max_chars=16, max_words=2, upper=True, emoji=True),
-    "titre": dict(label="BD rouge + émoji", mode="pop", font="bangers", accent="#FF3B30", key="#FFE14D", size=96,
+    "titre": dict(label="BD rouge + émoji", mode="pop", font="bangers", accent="#FF3B30", size=96,
                   y=1180, width=880, weight=900, stroke=16, max_chars=16, max_words=2, upper=True, tilt=True, emoji=True),
     "marker": dict(label="Surligneur jaune", mode="box", font="montserrat", accent="#FFE14D", ink="#111111", size=64,
                    y=1200, width=860, weight=900, stroke=0, max_chars=24, max_words=4, space=1.5),
@@ -84,6 +84,7 @@ class Word:
     s: float
     e: float
     o: dict = None       # réglages propres à cette phrase (style, size, accent, case, pos) ; None = ceux de la vidéo
+    br: bool = False     # une nouvelle phrase commence à ce mot (Entrée pendant la correction)
 
 
 @dataclass
@@ -158,7 +159,7 @@ class Project:
     FIELDS = ("style", "size", "accent", "pos", "case", "font", "emoji", "splits", "removed") + LOOK
 
     def snapshot(self):
-        return copy.deepcopy(([(w.t, w.s, w.e, w.o) for w in self.words], [getattr(self, f) for f in self.FIELDS]))
+        return copy.deepcopy(([(w.t, w.s, w.e, w.o, w.br) for w in self.words], [getattr(self, f) for f in self.FIELDS]))
 
     def restore(self, snap):
         words, vals = copy.deepcopy(snap)
@@ -173,7 +174,8 @@ class Project:
         return p.with_name(p.stem + ".sous-titres.json")
 
     def save(self, video):
-        d = dict(words=[[w.t, round(w.s, 3), round(w.e, 3)] + ([w.o] if w.o else []) for w in self.words],
+        d = dict(words=[[w.t, round(w.s, 3), round(w.e, 3)] + ([w.o or None, True] if w.br else [w.o] if w.o else [])
+                        for w in self.words],
                  **{f: getattr(self, f) for f in self.FIELDS})
         self.path_for(video).write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
 
@@ -184,7 +186,8 @@ class Project:
             return None
         try:
             d = json.loads(p.read_text(encoding="utf-8"))
-            pr = cls(words=[Word(*w[:3], w[3] if len(w) > 3 else None) for w in d.get("words", [])])
+            pr = cls(words=[Word(*w[:3], w[3] if len(w) > 3 else None, bool(w[4]) if len(w) > 4 else False)
+                            for w in d.get("words", [])])
             pr.style = d.get("style") if d.get("style") in STYLES else DEFAULT_STYLE
             pr.size = float(d.get("size", 1.0))
             pr.accent = d.get("accent", "")
@@ -274,7 +277,13 @@ class Project:
         """Remplace le texte d'une phrase. Même nombre de mots : chaque mot garde son moment. Sinon le temps de
         la phrase est réparti selon la longueur des mots. Texte vide : la phrase est supprimée."""
         old = [self.words[i] for i in cue.words]
-        tokens = text.split()
+        lines = [ln.split() for ln in text.split("\n")]
+        tokens = [t for ln in lines for t in ln]
+        breaks, n = set(), 0                          # Entrée : une nouvelle phrase commence à ce mot
+        for ln in lines:
+            if ln and n:
+                breaks.add(n)
+            n += len(ln)
         start, end = old[0].s, old[-1].e
         for i in sorted(cue.words, reverse=True):
             del self.words[i]
@@ -286,6 +295,8 @@ class Project:
             new = spread(tokens, start, end)
             for w in new:
                 w.o = copy.deepcopy(old[0].o)
+        for k, w in enumerate(new):
+            w.br = k in breaks or (k == 0 and old[0].br)
         self.words.extend(new)
         self.sort()
 
@@ -378,7 +389,7 @@ def group(project, force=None):
     for i, w in enumerate(words):
         if cur:
             prev = words[cur[-1]]
-            if (len(cur) >= st["max_words"] or (not force and w.o != words[cur[0]].o) or chars + 1 + len(w.t) > st["max_chars"] or w.s - prev.e > GAP_BREAK
+            if (w.br or len(cur) >= st["max_words"] or (not force and w.o != words[cur[0]].o) or chars + 1 + len(w.t) > st["max_chars"] or w.s - prev.e > GAP_BREAK
                     or re.search(r"[.!?…]$", prev.t)):
                 cues.append(cur)
                 cur, chars = [], 0

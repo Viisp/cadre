@@ -157,3 +157,13 @@ assert video_size(e) == (1080, 1920) and abs(media_duration(e) - 3.5) < 0.2, med
 e1 = run(Export(src, [(1.0, 3.0)], None, None, None, overlays=ov[:1]))
 assert abs(media_duration(e1) - 2.0) < 0.2
 print("OK styles + émojis")
+
+# Entrée pendant la correction : la phrase est coupée en deux
+from cadre import subs as _s
+_pr = _s.Project(words=[_s.Word("braquage", 0.0, 0.4), _s.Word("je", 0.4, 0.6), _s.Word("pars", 0.6, 0.9)])
+_pr.style = "documentary"
+_n = len(_pr.cues())
+_pr.set_text(_pr.cues()[0], "braquage\nje pars")
+assert len(_pr.cues()) == _n + 1, (_n, [c.words for c in _pr.cues()])
+assert all("key" not in v for v in _s.STYLES.values())
+print("OK Entrée coupe la phrase / une couleur par modèle")

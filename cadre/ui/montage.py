@@ -10,7 +10,7 @@ try:                                                  # lecteur de Qt (image + s
     from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer, QVideoSink
 except ImportError:
     QMediaPlayer = None
-from PySide6.QtWidgets import (QAbstractItemView, QFrame, QGridLayout, QHBoxLayout, QLineEdit, QListWidget,
+from PySide6.QtWidgets import (QAbstractItemView, QStyledItemDelegate, QFrame, QGridLayout, QHBoxLayout, QLineEdit, QListWidget,
                                QListWidgetItem, QPushButton, QScrollArea, QSlider, QSpinBox, QStackedWidget,
                                QVBoxLayout, QWidget)
 
@@ -43,6 +43,32 @@ def fmt_time(s, tenths=False):
 
 
 # ====================================================================== aperçu
+
+class _SplitEdit(QLineEdit):
+    """Correction d'une phrase : Entrée au milieu du texte la coupe en deux au curseur."""
+    split = Signal()
+
+    def keyPressEvent(self, e):
+        if e.key() in (Qt.Key_Return, Qt.Key_Enter):
+            pos, t = self.cursorPosition(), self.text()
+            self.value = t[:pos].rstrip() + "\n" + t[pos:].lstrip() if t[:pos].strip() and t[pos:].strip() else t
+            self.split.emit()
+            return
+        super().keyPressEvent(e)
+
+
+class _PhraseDelegate(QStyledItemDelegate):
+    def createEditor(self, parent, option, index):
+        ed = _SplitEdit(parent)
+        ed.split.connect(lambda: (self.commitData.emit(ed), self.closeEditor.emit(ed)))
+        return ed
+
+    def setEditorData(self, ed, index):
+        ed.setText(index.data() or "")
+
+    def setModelData(self, ed, model, index):
+        model.setData(index, getattr(ed, "value", None) or ed.text())
+
 class Preview(QWidget):
     """Image en cours + sous-titres tels qu'ils sortiront. En mode TikTok, un cadre 9:16 se déplace à la souris.
     Glisser les sous-titres les déplace (pour toute la vidéo)."""
@@ -866,6 +892,7 @@ class MontageWindow(QWidget):
         lv.setSpacing(8)
         lv.addWidget(label("Double-clic sur une phrase pour la corriger", "faint"))
         self.list = QListWidget()
+        self.list.setItemDelegate(_PhraseDelegate(self.list))
         self.list.setEditTriggers(QAbstractItemView.DoubleClicked | QAbstractItemView.EditKeyPressed)
         self.list.itemChanged.connect(self._item_edited)
         self.list.currentRowChanged.connect(self._row_changed)
