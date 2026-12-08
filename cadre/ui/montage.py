@@ -27,8 +27,8 @@ QListWidget {{ background: {C.surface}; border: 1px solid {C.line}; border-radiu
 QListWidget::item {{ padding: 6px 6px; border-radius: 3px; color: {C.t1}; }}
 QListWidget::item:selected {{ background: {C.raised}; border: 1px solid {C.accent}; }}
 QListWidget QLineEdit {{ background: {C.bg}; border: 1px solid {C.accent}; border-radius: 2px; padding: 2px 4px; }}
-QSpinBox {{ background: {C.raised}; border: 1px solid {C.line2}; border-radius: 3px; padding: 3px 6px;
-    min-height: 22px; min-width: 56px; }}
+QSpinBox {{ background: {C.raised}; border: 1px solid {C.line2}; border-radius: 3px; padding: 3px 4px;
+    min-height: 20px; }}
 QScrollArea {{ background: transparent; }}
 QSlider::groove:horizontal {{ height: 4px; background: {C.line2}; border-radius: 2px; }}
 QSlider::sub-page:horizontal {{ background: {C.accent}; border-radius: 2px; }}
@@ -43,6 +43,27 @@ def fmt_time(s, tenths=False):
 
 
 # ====================================================================== aperçu
+
+
+def stepper(sp):
+    """Champ nombre avec de vrais boutons − et + (les flèches de Qt sont invisibles avec le thème)."""
+    sp.setButtonSymbols(QSpinBox.NoButtons)
+    sp.setAlignment(Qt.AlignCenter)
+    sp.setMinimumWidth(44)
+    sp.setMaximumWidth(56)
+    out = []
+    for txt, step, tip in (("−", -1, "Moins"), ("+", 1, "Plus")):
+        b = QPushButton(txt)
+        b.setFixedSize(26, 26)
+        b.setToolTip(tip)
+        b.setAutoRepeat(True)
+        b.setCursor(Qt.PointingHandCursor)
+        b.setStyleSheet(f"QPushButton {{ min-height:0; padding:0; font-size:15px; border-radius:3px; "
+                        f"background:{C.raised}; border:1px solid {C.line2}; color:{C.t1}; }}"
+                        f"QPushButton:hover {{ border-color:{C.accent}; }}")
+        b.clicked.connect(lambda _=False, d=step: sp.stepBy(d))
+        out.append(b)
+    return out[0], sp, out[1]
 
 class _SplitEdit(QLineEdit):
     """Correction d'une phrase : Entrée au milieu du texte la coupe en deux au curseur."""
@@ -858,12 +879,12 @@ class MontageWindow(QWidget):
         self.stroke_sp.setRange(0, 30)
         self.stroke_sp.setToolTip("Épaisseur du contour")
         self.stroke_sp.valueChanged.connect(lambda v: self._set("stroke", float(v)))
-        line("Contour", hbox(self.stroke_sp))
+        line("Contour", hbox(*stepper(self.stroke_sp)))
         self.sp_sp = QSpinBox()
         self.sp_sp.setRange(-5, 40)
         self.sp_sp.setToolTip("Espace entre les lettres")
         self.sp_sp.valueChanged.connect(lambda v: self._set("spacing", float(v)))
-        line("Caractère", hbox(self.sp_sp))
+        line("Caractère", hbox(*stepper(self.sp_sp)))
         self.align_btns = {"left": tog("⯇", "Aligné à gauche"), "center": tog("≡", "Centré"),
                            "right": tog("⯈", "Aligné à droite")}
         for key, b in self.align_btns.items():
