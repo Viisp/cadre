@@ -18,6 +18,7 @@ from .history import new_path, save_capture
 from .hotkey import Hotkey, label_for
 from . import sounds
 from .hotkey import refusal_reason
+from .replay import Replay
 from .recorder import Recorder, detect_dda, detect_encoder, ffmpeg_path, find_mic, mics
 from .screens import grab_desktop, screen_list, window_rects
 from .ui.overlay import Overlay
@@ -29,6 +30,7 @@ from .version import VERSION
 
 SERVER_NAME = "Cadre-single-instance"
 REC_HOTKEY_ID = 0xCAD2
+REPLAY_HOTKEY_ID = 0xCAD3
 
 
 class _Encoder(QObject):
@@ -77,6 +79,7 @@ def run():
     tray = QSystemTrayIcon(QIcon(str(ASSETS / "app.ico")), app)
     tray.setToolTip("Cadre")
     recorder = Recorder(cfg)
+    replay = Replay(cfg)
     state = {"overlay": None, "restore": False, "rec_restore": False}
     rec_ui = {"frame": None, "bar": None, "live": None, "region": None}
     montages = {}
@@ -200,6 +203,8 @@ def run():
 
     def begin_film(rect, scale, frame):
         x, y, w, h = (round(rect.x() * scale), round(rect.y() * scale), round(rect.width() * scale), round(rect.height() * scale))
+        if replay.active:                                # un seul ffmpeg sur le micro : le replay reprend après le film
+            replay.rec.stop()
         path = new_path(cfg["folder"], ".mp4")
         try:
             recorder.start(x, y, w, h, str(path))
@@ -272,6 +277,51 @@ def run():
         elif win.isVisible():
             win.history.refresh()
 
+    # ---------- replay ----------
+    def replay_text():
+        return label_for(cfg["replay_hotkey_vk"], cfg["replay_hotkey_mods"], cfg["replay_hotkey_label"])
+
+    def start_replay():
+        if not cfg["replay_on"] or replay.active or recorder.active:
+            return
+        screens = screen_list()
+        if not screens:
+            return
+        _, rect, scale = screens[min(cfg["rec_screen"], len(screens) - 1)]
+        try:
+            replay.start(round(rect.x() * scale), round(rect.y() * scale), round(rect.width() * scale),
+                         round(rect.height() * scale))
+        except (RuntimeError, OSError) as e:
+            log(f"replay impossible : {e}")
+            tray.showMessage("Replay indisponible", str(e), QSystemTrayIcon.Warning, 5000)
+
+    def set_replay(on):
+        if on:
+            start_replay()
+        else:
+            replay.stop()
+        replay_act.setText(f"Enregistrer le replay  ({replay_text()})" if on else "Replay désactivé")
+        replay_act.setEnabled(bool(on))
+
+    def save_replay():
+        if not replay.active:
+            tray.showMessage("Replay désactivé", "Active « Replay » dans Enregistrer l'écran : Cadre gardera les dernières "
+                             "secondes en continu.", QSystemTrayIcon.Information, 5000)
+            return
+        dst = Path(cfg["folder"]) / time.strftime("Replay %Y-%m-%d %H-%M-%S.mp4")
+        replay.save(str(dst))
+
+    def on_replay_saved(path):
+        if cfg["rec_sounds"]:
+            sounds.play("stop")
+        tray.showMessage("Replay enregistré", f"{Path(path).name}  ·  {cfg['replay_seconds']} dernières secondes",
+                         QSystemTrayIcon.Information, 3500)
+        if win.isVisible():
+            win.history.refresh()
+
+    replay.saved.connect(on_replay_saved)
+    replay.failed.connect(lambda m: tray.showMessage("Replay", m, QSystemTrayIcon.Warning, 5000))
+
     # ---------- caméra ----------
     def set_camera(on):
         cam = state.get("camera")
@@ -321,6 +371,7 @@ def run():
     def on_rec_stopped(path, seconds):
         note_camera(path)
         close_rec_ui()
+        QTimer.singleShot(1500, start_replay)
         if cfg["rec_sounds"]:                            # le fichier est terminé : le « ding » de fin ne peut pas y figurer
             sounds.play("stop")
         tray.showMessage("Vidéo enregistrée", f"{Path(path).name}  ·  {int(seconds)} s", QSystemTrayIcon.Information, 3500)
@@ -329,6 +380,7 @@ def run():
 
     def on_rec_failed(message):
         close_rec_ui()
+        QTimer.singleShot(1500, start_replay)
         tray.showMessage("L'enregistrement a échoué", message, QSystemTrayIcon.Warning, 6000)
 
     recorder.stopped.connect(on_rec_stopped)
@@ -337,6 +389,20 @@ def run():
     # ---------- raccourcis globaux ----------
     hotkey = Hotkey(app, lambda: QTimer.singleShot(0, start_capture))
     rec_hotkey = Hotkey(app, lambda: QTimer.singleShot(0, toggle_recording), REC_HOTKEY_ID)
+    replay_hotkey = Hotkey(app, lambda: QTimer.singleShot(0, save_replay), REPLAY_HOTKEY_ID)
+
+    def on_replay_hotkey_chosen(vk, mods):
+        text = label_for(vk, mods)
+        old = (cfg["replay_hotkey_vk"], cfg["replay_hotkey_mods"])
+        if register(replay_hotkey, vk, mods, quiet=True):
+            cfg.set("replay_hotkey_vk", vk)
+            cfg.set("replay_hotkey_mods", mods)
+            cfg.set("replay_hotkey_label", text)
+            win.settings.replay_hotkey_result(True, text)
+            set_replay(cfg["replay_on"] and replay.active)
+        else:
+            register(replay_hotkey, *old, quiet=True)
+            win.settings.replay_hotkey_result(False, text, refusal_reason(vk, mods))
 
     def register(hk, vk, mods, quiet=False):
         ok = hk.register(vk, mods)
@@ -375,6 +441,7 @@ def run():
     menu = QMenu()
     cap_act = QAction("Capturer", menu)
     rec_act = QAction("Enregistrer l'écran", menu)
+    replay_act = QAction("Enregistrer le replay", menu)
     cam_act = QAction("Caméra", menu)
     cam_act.setCheckable(True)
     open_act = QAction("Ouvrir Cadre", menu)
@@ -412,6 +479,8 @@ def run():
             recorder.wait()
         hotkey.unregister()
         rec_hotkey.unregister()
+        replay_hotkey.unregister()
+        replay.stop()
         tray.hide()
         app.quit()
 
@@ -429,7 +498,10 @@ def run():
     quit_act.triggered.connect(quit_app)
     cam_act.toggled.connect(set_camera)
     win.record.camera_toggled.connect(set_camera)
-    for a in (cap_act, rec_act, cam_act, open_act):
+    replay_act.triggered.connect(save_replay)
+    win.record.replay_toggled.connect(set_replay)
+    win.settings.replay_hotkey_changed.connect(on_replay_hotkey_chosen)
+    for a in (cap_act, rec_act, replay_act, cam_act, open_act):
         menu.addAction(a)
     menu.addSeparator()
     menu.addAction(quit_act)
@@ -478,10 +550,15 @@ def run():
     log(f"raccourci vidéo {rec_hotkey_text()} : {'enregistré' if rec_registered else 'REFUSÉ (déjà utilisé ?)'}")
     if not rec_registered:
         win.settings.rec_hotkey_result(False, rec_hotkey_text())
+    if not register(replay_hotkey, cfg["replay_hotkey_vk"], cfg["replay_hotkey_mods"], quiet=True):
+        win.settings.replay_hotkey_result(False, replay_text())
+    replay_act.setText(f"Enregistrer le replay  ({replay_text()})" if cfg["replay_on"] else "Replay désactivé")
+    replay_act.setEnabled(bool(cfg["replay_on"]))
+    QTimer.singleShot(6000, start_replay)            # après le démarrage de Windows : micro et écrans prêts
     # mise à jour de Cadre : jamais pendant un film, une capture ou une annotation (autre fenêtre ouverte)
     def busy():
         return recorder.active or state["overlay"] is not None or any(
-            w.isVisible() and w is not win for w in QApplication.topLevelWidgets() if w.isWindow() and not isinstance(w, QMenu))
+            w.isVisible() and w is not win and w is not state.get("camera") for w in QApplication.topLevelWidgets() if w.isWindow() and not isinstance(w, QMenu))
 
     upd = autoupdate.Updater(
         "Cadre", "cadre", VERSION, auto=lambda: cfg["auto_update"], quit_app=quit_app, data_dir=DATA, busy=busy,

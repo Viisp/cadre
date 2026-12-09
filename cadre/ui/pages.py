@@ -299,6 +299,7 @@ class RecordPage(QWidget):
     start_requested = Signal()
     refresh_mics = Signal()
     camera_toggled = Signal(bool)
+    replay_toggled = Signal(bool)
     TARGETS = [("screen", "Un écran"), ("all", "Tous les écrans"), ("zone", "Une zone")]
     RATIOS = [("free", "Libre"), ("16:9", "16:9"), ("9:16", "9:16"), ("4:3", "4:3"), ("1:1", "1:1")]
 
@@ -352,6 +353,17 @@ class RecordPage(QWidget):
         self.sys_gain.currentIndexChanged.connect(lambda _: self.cfg.set("rec_sys_gain", self.sys_gain.currentData()))
         c_audio.add_row(Row("Volume du son de l'ordinateur", "Baisse-le pour que ta voix reste bien audible", self.sys_gain))
         self.lay.addWidget(c_audio)
+        self.lay.addWidget(label("Replay", "h2"))
+        c_rep = Card()
+        self.replay_toggle = Toggle(cfg["replay_on"])
+        self.replay_toggle.toggled.connect(lambda v: (self.cfg.set("replay_on", v), self.replay_toggled.emit(v)))
+        c_rep.add_row(Row("Replay", "Cadre garde en continu les dernières secondes de ton écran (comme ShadowPlay). "
+                          f"{cfg['replay_hotkey_label']} les enregistre en vidéo", self.replay_toggle, icon="record"))
+        self.replay_len = Select([("15 s", 15), ("30 s", 30), ("1 min", 60), ("2 min", 120)], cfg["replay_seconds"], 110)
+        self.replay_len.currentIndexChanged.connect(self._replay_len)
+        c_rep.add_row(Row("Durée gardée", "Ce que contient la vidéo du replay", self.replay_len))
+        self.lay.addWidget(c_rep)
+
         self.lay.addWidget(label("Caméra", "h2"))
         c_cam = Card()
         self.cam_sel = Select([("Première trouvée", "")] + ([(cfg["cam_device"], cfg["cam_device"])] if cfg["cam_device"] else []),
@@ -380,6 +392,12 @@ class RecordPage(QWidget):
         self.reload_screens()
         self.reload_cameras()
         self.refresh_mics.emit()
+
+    def _replay_len(self, _):
+        self.cfg.set("replay_seconds", self.replay_len.currentData())
+        if self.cfg["replay_on"]:                      # redémarre avec la nouvelle durée
+            self.replay_toggled.emit(False)
+            self.replay_toggled.emit(True)
 
     def set_camera_shown(self, on):
         self.cam_toggle.blockSignals(True)
@@ -440,6 +458,7 @@ class RecordPage(QWidget):
 class SettingsPage(QWidget):
     hotkey_changed = Signal(int, int)       # le gestionnaire renvoie le résultat via hotkey_result()
     rec_hotkey_changed = Signal(int, int)
+    replay_hotkey_changed = Signal(int, int)
     autostart_changed = Signal(bool)
     folder_changed = Signal()
 
@@ -474,6 +493,18 @@ class SettingsPage(QWidget):
         h2.addWidget(self.rec_hk_btn)
         self.rec_hk_row = Row("Raccourci d'enregistrement vidéo", "Démarre puis arrête l'enregistrement de l'écran", holder2, icon="record")
         card.add_row(self.rec_hk_row)
+        holder3 = QWidget()
+        h3 = QHBoxLayout(holder3)
+        h3.setContentsMargins(0, 0, 0, 0)
+        h3.setSpacing(10)
+        self.replay_keycap = KeyCap(cfg["replay_hotkey_label"])
+        self.replay_hk_btn = HotkeyButton()
+        self.replay_hk_btn.chosen.connect(self.replay_hotkey_changed.emit)
+        h3.addWidget(self.replay_keycap)
+        h3.addWidget(self.replay_hk_btn)
+        self.replay_hk_row = Row("Raccourci du replay", "Enregistre les dernières secondes (replay activé dans Enregistrer)",
+                                 holder3, icon="record")
+        card.add_row(self.replay_hk_row)
         auto = Toggle(cfg["autosave"])
         auto.toggled.connect(lambda v: cfg.set("autosave", v))
         card.add_row(Row("Ranger aussi les copies dans l'historique", "Désactivé : Ctrl+C copie seulement, rien n'est enregistré. Ctrl+S enregistre", auto))
@@ -562,6 +593,13 @@ class SettingsPage(QWidget):
             self.rec_hk_row.desc.setText("Démarre puis arrête l'enregistrement de l'écran")
         else:
             self.rec_hk_row.desc.setText(f"{why or text + ' est déjà utilisé'}. L'ancien raccourci est conservé.")
+
+    def replay_hotkey_result(self, ok, text, why=""):
+        if ok:
+            self.replay_keycap.setText(text)
+            self.replay_hk_row.desc.setText("Enregistre les dernières secondes (replay activé dans Enregistrer)")
+        else:
+            self.replay_hk_row.desc.setText(f"{why or text + ' est déjà utilisé'}. L'ancien raccourci est conservé.")
 
     def hotkey_result(self, ok, text, why=""):
         if ok:

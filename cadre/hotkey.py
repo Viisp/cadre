@@ -121,6 +121,6 @@ VK_NAMES.update({0x70 + i: f"F{i + 1}" for i in range(12)})
 
 
 def label_for(vk, mods, fallback=""):
-    parts = [n for flag, n in ((MOD_CONTROL, "Ctrl"), (MOD_ALT, "Alt"), (MOD_SHIFT, "Maj"), (MOD_WIN, "Win")) if mods & flag]
+    parts = [n for flag, n in ((MOD_CONTROL, "Ctrl"), (MOD_ALT, "Alt"), (MOD_SHIFT, "Shift"), (MOD_WIN, "Win")) if mods & flag]
     key = VK_NAMES.get(vk) or (chr(vk) if 0x30 <= vk <= 0x5A else fallback or f"0x{vk:X}")
     return " + ".join(parts + [key])

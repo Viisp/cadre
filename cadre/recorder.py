@@ -508,6 +508,8 @@ class Recorder(QObject):
         self.active = False
         self._thread = None
         self.loop = None
+        self.segments = None            # replay : dossier où ffmpeg écrit en boucle des morceaux de 2 s (sinon un MP4)
+        self.segment_count = 0
         self.loops = []
         self.audio = ""              # « micro + son », « micro », « son » ou vide
         self.notice = ""             # message à montrer si une source audio a dû être abandonnée
@@ -551,6 +553,11 @@ class Recorder(QObject):
         log(f"enregistrement : {w}x{h} en ({x},{y}), {self.cfg['fps']} i/s, {enc}, "
             f"capture {'ddagrab écran ' + str(dda[0]) if dda else 'gdigrab'}, {self.cfg['rec_codec']} {self.cfg['rec_quality']} "
             f"{self.cfg['rec_height'] or 'origine'}, audio : {self.audio or 'aucun'}")
+        if self.segments:
+            # replay : morceaux MPEG-TS de 2 s (une image clé toutes les 2 s), réécrits en boucle, rien ne grossit
+            cmd = cmd[:-5] + ["-f", "segment", "-segment_time", "2", "-segment_wrap", str(self.segment_count),
+                              "-segment_format", "mpegts", "-reset_timestamps", "1",
+                              os.path.join(self.segments, "morceau%03d.ts")]
         self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=NO_WINDOW)
         if not _bind_to_app(self.proc):
             log("ffmpeg n'a pas pu être lié à Cadre (objet tâche)")
@@ -606,6 +613,9 @@ class Recorder(QObject):
                 proc.wait(timeout=10)
             except subprocess.TimeoutExpired:
                 proc.kill()
+            if self.segments:
+                self.stopped.emit(path, duration)
+                return
             ok = os.path.exists(path) and os.path.getsize(path) > 1000
             log(f"enregistrement terminé : {'ok' if ok else 'ÉCHEC'} {duration:.1f} s {os.path.getsize(path) if os.path.exists(path) else 0} octets")
             (self.stopped if ok else self.failed).emit(*((path, duration) if ok else ("Le fichier vidéo est vide",)))

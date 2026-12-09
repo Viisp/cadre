@@ -43,6 +43,11 @@ DEFAULTS = {
     "cursor": True,             # montrer le curseur dans la vidéo
     "rec_hint": "dot",          # barre rangée pendant l'enregistrement : dot (point rouge) | line (liseré) | off (barre toujours là)
     "rec_open_montage": True,   # après un enregistrement, ouvrir la fenêtre « Couper la vidéo »
+    "replay_on": False,         # replay : garder en continu les dernières secondes de l'écran
+    "replay_seconds": 30,
+    "replay_hotkey_vk": 0x79,   # Shift + F10 : enregistrer le replay
+    "replay_hotkey_mods": 0x4,
+    "replay_hotkey_label": "Shift + F10",
     "cam_device": "",           # caméra (webcam) affichée à l'écran, vide = la première trouvée
     "cam_geom": [],             # place et taille de la fenêtre caméra [x, y, l, h]
     "cam_mirror": True,         # caméra en miroir (comme dans une glace)
