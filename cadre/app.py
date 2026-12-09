@@ -189,9 +189,11 @@ def run():
         start_recording(rect, scale, frame=False)
 
     def start_recording(rect, scale, frame):
-        if cfg["rec_sounds"]:                            # le « ding » joue avant le film : il n'est jamais enregistré
+        if cfg["rec_sounds"]:
+            # le film se prépare pendant le « ding » (0,42 s) : ffmpeg met ~0,45 s à ouvrir le micro et ne prend le son de
+            # l'ordinateur qu'une fois prêt, donc le ding n'est pas enregistré, et on ne perd plus ~1 s de voix au début
             sounds.play("start")
-            QTimer.singleShot(480, lambda: begin_film(rect, scale, frame))
+            QTimer.singleShot(60, lambda: begin_film(rect, scale, frame))
         else:
             begin_film(rect, scale, frame)
 
