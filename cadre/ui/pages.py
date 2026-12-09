@@ -357,8 +357,9 @@ class RecordPage(QWidget):
         c_rep = Card()
         self.replay_toggle = Toggle(cfg["replay_on"])
         self.replay_toggle.toggled.connect(lambda v: (self.cfg.set("replay_on", v), self.replay_toggled.emit(v)))
-        c_rep.add_row(Row("Replay", "Cadre garde en continu les dernières secondes de ton écran (comme ShadowPlay). "
-                          f"{cfg['replay_hotkey_label']} les enregistre en vidéo", self.replay_toggle, icon="record"))
+        c_rep.add_row(Row("Replay hors enregistrement", "Pendant un film, le raccourci du replay garde toujours ses dernières "
+                          "secondes. Activé : Cadre garde aussi l'écran en continu le reste du temps (comme ShadowPlay)",
+                          self.replay_toggle, icon="record"))
         self.replay_len = Select([("15 s", 15), ("30 s", 30), ("1 min", 60), ("2 min", 120)], cfg["replay_seconds"], 110)
         self.replay_len.currentIndexChanged.connect(self._replay_len)
         c_rep.add_row(Row("Durée gardée", "Ce que contient la vidéo du replay", self.replay_len))
@@ -505,9 +506,6 @@ class SettingsPage(QWidget):
         self.replay_hk_row = Row("Raccourci du replay", "Enregistre les dernières secondes (replay activé dans Enregistrer)",
                                  holder3, icon="record")
         card.add_row(self.replay_hk_row)
-        auto = Toggle(cfg["autosave"])
-        auto.toggled.connect(lambda v: cfg.set("autosave", v))
-        card.add_row(Row("Ranger aussi les copies dans l'historique", "Désactivé : Ctrl+C copie seulement, rien n'est enregistré. Ctrl+S enregistre", auto))
         self.lay.addWidget(card)
         self.lay.addSpacing(8)
 

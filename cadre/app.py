@@ -300,13 +300,16 @@ def run():
             start_replay()
         else:
             replay.stop()
-        replay_act.setText(f"Enregistrer le replay  ({replay_text()})" if on else "Replay désactivé")
-        replay_act.setEnabled(bool(on))
+        replay_act.setText(f"Enregistrer le replay  ({replay_text()})")
 
     def save_replay():
+        if recorder.active and recorder.t0:             # pendant un film : ses dernières secondes, le film continue
+            dst = Path(cfg["folder"]) / time.strftime("Replay %Y-%m-%d %H-%M-%S.mp4")
+            replay.clip_recording(recorder.path, recorder.elapsed(), str(dst))
+            return
         if not replay.active:
-            tray.showMessage("Replay désactivé", "Active « Replay » dans Enregistrer l'écran : Cadre gardera les dernières "
-                             "secondes en continu.", QSystemTrayIcon.Information, 5000)
+            tray.showMessage("Replay", "Pendant un enregistrement, ce raccourci garde les dernières secondes. Hors "
+                             "enregistrement, active « Replay » dans Enregistrer l'écran.", QSystemTrayIcon.Information, 5000)
             return
         dst = Path(cfg["folder"]) / time.strftime("Replay %Y-%m-%d %H-%M-%S.mp4")
         replay.save(str(dst))
@@ -552,8 +555,7 @@ def run():
         win.settings.rec_hotkey_result(False, rec_hotkey_text())
     if not register(replay_hotkey, cfg["replay_hotkey_vk"], cfg["replay_hotkey_mods"], quiet=True):
         win.settings.replay_hotkey_result(False, replay_text())
-    replay_act.setText(f"Enregistrer le replay  ({replay_text()})" if cfg["replay_on"] else "Replay désactivé")
-    replay_act.setEnabled(bool(cfg["replay_on"]))
+    replay_act.setText(f"Enregistrer le replay  ({replay_text()})")
     QTimer.singleShot(6000, start_replay)            # après le démarrage de Windows : micro et écrans prêts
     # mise à jour de Cadre : jamais pendant un film, une capture ou une annotation (autre fenêtre ouverte)
     def busy():

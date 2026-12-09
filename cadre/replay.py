@@ -62,6 +62,26 @@ class Replay(QObject):
         log(f"replay : ffmpeg s'est arrêté ({msg})")
         self.failed.emit(msg)
 
+    def clip_recording(self, src, elapsed, dst):
+        """Pendant un film normal : copie ses dernières secondes dans dst, sans l'arrêter. Le MP4 en cours est fragmenté
+        (un morceau toutes les 2 s), donc lisible pendant qu'il grossit."""
+        seconds = self.cfg["replay_seconds"]
+
+        def work():
+            time.sleep(2.3)                              # le morceau en cours (2 s) arrive dans le fichier : rien ne manque à la fin
+            start = max(0.0, elapsed - seconds)
+            cmd = [ffmpeg_path(), "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{start:.2f}", "-i", src,
+                   "-t", f"{seconds:.2f}", "-map", "0", "-c", "copy", "-movflags", "+faststart", str(dst)]
+            r = subprocess.run(cmd, capture_output=True, text=True, creationflags=NO_WINDOW)
+            if r.returncode or not os.path.exists(dst) or os.path.getsize(dst) < 1000:
+                log(f"replay pendant le film : échec : {r.stderr[-300:]}")
+                self.failed.emit("Le replay n'a pas pu être créé")
+                return
+            log(f"replay pendant le film : {dst}")
+            self.saved.emit(str(dst))
+
+        threading.Thread(target=work, daemon=True).start()
+
     def save(self, dst):
         """Copie les dernières secondes dans dst (MP4), sans réencoder. En arrière-plan ; saved / failed à la fin."""
         if not self.rec.active:
