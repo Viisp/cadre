@@ -11,8 +11,8 @@ from PySide6.QtGui import QColor, QFont, QImage, QImageReader, QPainter, QPolygo
 from .config import THUMBS
 from .recorder import media_duration, video_frame
 
-EXTS = {".png", ".jpg", ".jpeg", ".mp4"}
-VIDEO_EXTS = {".mp4"}
+EXTS = {".png", ".jpg", ".jpeg", ".mp4", ".mkv"}
+VIDEO_EXTS = {".mp4", ".mkv"}
 THUMB_W, THUMB_H = 440, 270       # 2x la taille affichée, pour rester net sur écran dense
 
 

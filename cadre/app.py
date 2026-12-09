@@ -237,7 +237,7 @@ def run():
                 log(f"caméra dans le film : {name}")
         if replay.active:                                # un seul ffmpeg sur le micro : le replay reprend après le film
             replay.rec.stop()
-        path = new_path(cfg["folder"], ".mp4")
+        path = new_path(cfg["folder"], ".mkv" if cfg["rec_container"] == "mkv" else ".mp4")
         try:
             recorder.start(x, y, w, h, str(path))
         except (RuntimeError, OSError) as e:

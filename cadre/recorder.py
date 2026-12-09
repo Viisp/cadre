@@ -346,8 +346,10 @@ def build_command(ff, enc, fps, cursor, x, y, w, h, path, mic=None, mic_gain=1.0
     vca = video_codec_args(enc, bool(dda), codec, quality)
     if cam and "-pix_fmt" not in vca:
         vca += ["-pix_fmt", "yuv420p"]                   # image revenue sur le processeur pour l'incrustation
-    return cmd + [a for g in graphs for a in ("-filter_complex", g)] + [*maps, *vca, "-g", str(fps * 2),
-                  "-movflags", "+frag_keyframe+delay_moov+default_base_moof", "-flush_packets", "1", path]
+    # MKV (au choix) : lisible lui aussi même après une coupure brutale. Toujours 5 arguments en fin (le replay les remplace).
+    tail = (["-f", "matroska", "-flush_packets", "1", path] if str(path).lower().endswith(".mkv") else
+            ["-movflags", "+frag_keyframe+delay_moov+default_base_moof", "-flush_packets", "1", path])
+    return cmd + [a for g in graphs for a in ("-filter_complex", g)] + [*maps, *vca, "-g", str(fps * 2), *tail]
 
 
 def list_outputs():

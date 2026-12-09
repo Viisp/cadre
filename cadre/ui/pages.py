@@ -589,7 +589,12 @@ class SettingsPage(QWidget):
         card2.add_row(self.dir_row)
         fmt = Segmented([("png", "PNG"), ("jpg", "JPG")], cfg["format"])
         fmt.changed.connect(lambda v: cfg.set("format", v))
-        card2.add_row(Row("Format", "PNG : sans perte, idéal pour du texte. JPG : plus léger", fmt))
+        card2.add_row(Row("Format des photos", "Pour les captures. PNG : sans perte, idéal pour du texte. JPG : plus léger",
+                          fmt, icon="image"))
+        vfmt = Segmented([("mp4", "MP4"), ("mkv", "MKV")], cfg["rec_container"])
+        vfmt.changed.connect(lambda v: cfg.set("rec_container", v))
+        card2.add_row(Row("Format des vidéos", "MP4 : se lit partout. MKV : comme OBS, rien n'est perdu si le PC plante",
+                          vfmt, icon="video"))
         self.lay.addWidget(card2)
         self.lay.addSpacing(8)
 

@@ -18,7 +18,8 @@ DEFAULTS = {
     "hotkey_mods": 0,
     "hotkey_label": "Insert",
     "folder": FOLDER,
-    "format": "png",            # png | jpg
+    "format": "png",            # png | jpg (captures)
+    "rec_container": "mp4",     # mp4 | mkv (vidéos)
     "autosave": False,          # Ctrl+C copie seulement ; mettre True pour ranger aussi chaque copie dans l'historique
     "config_version": 3,
     "color": "#f2542d",
