@@ -313,7 +313,8 @@ def build_command(ff, enc, fps, cursor, x, y, w, h, path, mic=None, mic_gain=1.0
                 "-offset_x", str(x), "-offset_y", str(y), "-video_size", f"{w}x{h}", "-i", "desktop"]
         parts = [f"[{len(inputs)}:v]" + (",".join(chain) or "null") + "[v]"]
     if cam:
-        # caméra incrustée dans le film (et cachée de l'écran) : cam = (nom DirectShow, x, y, largeur, hauteur) en fractions
+        # caméra incrustée dans le film (et cachée de l'écran) : cam = (nom DirectShow, x, y, largeur, hauteur) en fractions.
+        # Ses horodatages sont gardés tels quels : même horloge que le micro (DirectShow), donc la bouche reste calée sur la voix
         name, fx, fy, fw, fh = cam[:5]
         flip = "hflip," if len(cam) > 5 and cam[5] else ""
         ci = len(inputs) + (0 if dda else 1)
@@ -324,7 +325,7 @@ def build_command(ff, enc, fps, cursor, x, y, w, h, path, mic=None, mic_gain=1.0
         tail = f",scale={size[0]}:{size[1]}:flags=fast_bilinear" if size else ""
         sep = ","
         parts = [f"{scr}{sep}format=bgra[scr]",
-                 f"[{ci}:v]setpts=PTS-STARTPTS,{flip}scale={cw}:{ch}:force_original_aspect_ratio=increase,crop={cw}:{ch},"
+                 f"[{ci}:v]{flip}scale={cw}:{ch}:force_original_aspect_ratio=increase,crop={cw}:{ch},"
                  f"pad={cw + 6}:{ch + 6}:3:3:white,format=bgra[cam]",
                  f"[scr][cam]overlay=x={round(w * fx)}:y={round(h * fy)}:eof_action=repeat:repeatlast=1{tail}[v]"]
     graphs = [";".join(parts)]                           # l'image seule dans son graphe : elle démarre sans attendre le son
