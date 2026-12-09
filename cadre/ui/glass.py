@@ -171,59 +171,18 @@ class GlassButton(QPushButton):
         shape.addRoundedRect(r, rad, rad)
         light = self.kind == "primary"
 
-        # ombre portée discrète, sous la pastille
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(0, 0, 0, 60))
-        p.drawRoundedRect(r.translated(0, SHADOW), rad, rad)
-
-        # corps du verre : dégradé vertical (plus clair en haut, comme une lumière zénithale)
-        body = QLinearGradient(r.topLeft(), r.bottomLeft())
+        # style plat façon shadcn / Geist (même famille que les interrupteurs) : fond uni, bord fin, survol plus clair
+        hov = min(1.0, max(0.0, self.glow.value))
         if light:
-            body.setColorAt(0, QColor(255, 255, 255, 250))
-            body.setColorAt(0.55, QColor(236, 236, 236, 240))
-            body.setColorAt(1, QColor(214, 214, 214, 235))
+            fill = QColor(int(237 + 18 * hov), int(237 + 18 * hov), int(237 + 18 * hov))
+            edge = QColor(255, 255, 255, 0)
         else:
-            body.setColorAt(0, QColor(255, 255, 255, 30))
-            body.setColorAt(0.5, QColor(255, 255, 255, 14))
-            body.setColorAt(1, QColor(255, 255, 255, 20))
-        p.setBrush(body)
-        p.drawPath(shape)
-
-        # halo qui suit le pointeur
-        g = self.glow.value
-        if g > 0.001:
-            size = max(36.0, min(180.0, max(w, h) * 0.9))
-            halo = QRadialGradient(self.glow_at, size)
-            c = QColor(255, 255, 255) if not light else QColor(255, 255, 255)
-            c.setAlphaF(min(1.0, g) * (0.16 if not light else 0.55))
-            halo.setColorAt(0, c)
-            halo.setColorAt(0.65, QColor(255, 255, 255, 0))
-            p.save()
-            p.setClipPath(shape)
-            p.fillRect(r, halo)
-            p.restore()
-
-        # reflet du bord : fort en haut, doux en bas, absent au milieu des flancs
-        rim = QLinearGradient(r.topLeft(), r.bottomLeft())
-        top = 255 if light else 150
-        rim.setColorAt(0, QColor(255, 255, 255, top))
-        rim.setColorAt(0.3, QColor(255, 255, 255, 0))
-        rim.setColorAt(0.75, QColor(255, 255, 255, 0))
-        rim.setColorAt(1, QColor(255, 255, 255, 70 if light else 55))
-        p.setBrush(Qt.NoBrush)
-        p.setPen(QPen(rim, 1.0))
+            v = int(10 + 22 * hov)
+            fill = QColor(v, v, v)
+            edge = QColor(255, 255, 255, int(36 + 30 * hov))
+        p.setPen(QPen(edge, 1.0))
+        p.setBrush(fill)
         p.drawRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), rad - 0.5, rad - 0.5)
-
-        # ombre des flancs (bord gauche et droit du verre)
-        side = QLinearGradient(r.topLeft(), r.topRight())
-        shade = QColor(0, 0, 0, 70 if light else 110)
-        edge = min(0.5, rad / max(1.0, w))
-        side.setColorAt(0, shade)
-        side.setColorAt(edge, QColor(0, 0, 0, 0))
-        side.setColorAt(1 - edge, QColor(0, 0, 0, 0))
-        side.setColorAt(1, shade)
-        p.setPen(QPen(side, 1.0))
-        p.drawRoundedRect(r.adjusted(1.5, 1.5, -1.5, -1.5), rad - 1.5, rad - 1.5)     # à l'intérieur : le bord reste net
 
         if self.key_focus and self.hasFocus():
             p.setPen(QPen(QColor(255, 255, 255, 170), 1.5))
