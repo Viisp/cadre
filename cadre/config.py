@@ -50,7 +50,8 @@ DEFAULTS = {
     "replay_hotkey_vk": 0x7A,   # F11 : enregistrer le replay (choix de Tom)
     "replay_hotkey_mods": 0,
     "replay_hotkey_label": "F11",
-    "folds": {},                # sections des réglages ouvertes / fermées
+    "folds": {},
+    "tabs": {},                 # onglet ouvert de chaque page de réglages                # sections des réglages ouvertes / fermées
     "cam_device": "",           # caméra (webcam) affichée à l'écran, vide = la première trouvée
     "cam_geom": [],             # place et taille de la fenêtre caméra [x, y, l, h]
     "cam_mirror": True,

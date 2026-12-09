@@ -12,7 +12,7 @@ from ..history import ThumbJob, is_video, list_entries, new_signals
 from . import icons
 from .glass import GlassButton
 from .theme import C
-from .widgets import Card, Elided, MultiSelect, Row, Segmented, Select, Toggle, button, label, make_folds
+from .widgets import Card, Elided, MultiSelect, Row, Segmented, Select, Toggle, button, label, make_folds, make_tabs
 from ..version import VERSION
 
 CARD_W, THUMB_W, THUMB_H, GAP = 232, 208, 128, 14
@@ -309,8 +309,7 @@ class RecordPage(QWidget):
         self.go = button("Démarrer", "primary", icon="record")
         self.go.clicked.connect(self.start_requested.emit)
         w, self.lay, _ = page("Enregistrer l'écran",
-                              "Filme un écran, tous tes écrans ou une zone : démonstration, tutoriel, réunion. "
-                              "Pensé pour la bureautique : les jeux en plein écran ne sont pas pris en charge.", self.go)
+                              "Filme un écran, une fenêtre (un jeu par exemple) ou une zone.", self.go)
         QVBoxLayout(self).addWidget(w)
         self.layout().setContentsMargins(0, 0, 0, 0)
 
@@ -392,7 +391,7 @@ class RecordPage(QWidget):
         self.lay.addWidget(c3)
         self.lay.addWidget(label("Les vidéos sont enregistrées en MP4 dans ton historique, avec leur durée.", "faint"))
         self.lay.addStretch()
-        make_folds(self.lay, cfg, ("Que filmer ?", "Son"))
+        make_tabs(self.lay, cfg, "record")
         self._sync()
 
     def set_hotkey_text(self, text):
@@ -567,6 +566,7 @@ class SettingsPage(QWidget):
         bl.addWidget(open_btn)
         bl.addWidget(btn)
         self.dir_row = Row("Dossier des captures", cfg["folder"], box, icon="folder")
+        self.dir_row.desc.show()                         # le chemin reste visible
         card2.add_row(self.dir_row)
         fmt = Segmented([("png", "PNG"), ("jpg", "JPG")], cfg["format"])
         fmt.changed.connect(lambda v: cfg.set("format", v))
@@ -622,7 +622,7 @@ class SettingsPage(QWidget):
                           f"Activé : s'installe tout seul. Désactivé : Cadre demande d'abord. Version {VERSION}", upd))
         self.lay.addWidget(card3)
         self.lay.addStretch()
-        make_folds(self.lay, cfg, ("Capture",))
+        make_tabs(self.lay, cfg, "settings")
 
     def set_encoder(self, name):
         texts = {"h264_nvenc": "Carte graphique NVIDIA : encodage rapide, sans charge sur le processeur",

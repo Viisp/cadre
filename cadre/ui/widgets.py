@@ -77,14 +77,31 @@ class Card(QFrame):
         self.box.addWidget(row)
 
 
+class _Note(Elided):
+    """Description d'une ligne : cachée (visible au survol) tant qu'elle garde son texte d'origine."""
+
+    def __init__(self, text, name=""):
+        super().__init__(text, name)
+        self._first = text
+        self.always = False
+
+    def show(self):
+        self.always = True
+        super().show()
+
+    def setText(self, text):
+        super().setText(text)
+        self.setVisible(self.always or text != self._first)
+
+
 class Row(QWidget):
     """Titre + description à gauche, contrôle à droite."""
 
     def __init__(self, title, desc="", control=None, icon=None):
         super().__init__()
-        self.setMinimumHeight(64)
+        self.setMinimumHeight(50)
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(20, 12, 20, 12)
+        lay.setContentsMargins(18, 8, 18, 8)
         lay.setSpacing(12)
         if icon:
             ic = QLabel()
@@ -95,8 +112,11 @@ class Row(QWidget):
         texts.setSpacing(2)
         texts.addWidget(Elided(title, "h2"))
         if desc:
-            d = Elided(desc, "faint")
+            # explication au survol : la page reste légère. Un message (ex. raccourci refusé) s'affiche, lui, en clair
+            d = _Note(desc, "faint")
             texts.addWidget(d)
+            d.hide()
+            self.setToolTip(desc)
             self.desc = d
         lay.addLayout(texts, 1)
         if control is not None:
@@ -439,3 +459,58 @@ def make_folds(lay, cfg, keep_open=()):
 
         head.clicked.connect(flip)
         apply(state.get(name, name in keep_open))
+
+
+def make_tabs(lay, cfg, page_key):
+    """Onglets en haut de la page : chaque titre (QLabel « h2 ») devient un onglet, une seule partie visible à la
+    fois (comme les réglages d'OBS ou de Discord). Le dernier onglet ouvert est gardé (clé tabs)."""
+    from PySide6.QtWidgets import QVBoxLayout as _V
+    groups, cur = [], None
+    for i in range(lay.count()):
+        w = lay.itemAt(i).widget()
+        if isinstance(w, QLabel) and w.objectName() == "h2":
+            cur = [w, []]
+            groups.append(cur)
+        elif cur is not None and w is not None:
+            cur[1].append(w)
+        elif w is None:
+            cur = None
+    groups = [g for g in groups if g[1]]
+    if not groups:
+        return
+    first = lay.indexOf(groups[0][0])
+    boxes = {}
+    for title, ws in groups:
+        box = QWidget()
+        bl = _V(box)
+        bl.setContentsMargins(0, 0, 0, 0)
+        bl.setSpacing(lay.spacing() if lay.spacing() >= 0 else 8)
+        pos = lay.indexOf(ws[0])
+        for w in ws:
+            lay.removeWidget(w)
+            bl.addWidget(w)
+        lay.insertWidget(pos, box)
+        lay.removeWidget(title)
+        title.hide()
+        boxes[title.text()] = box
+    names = list(boxes)
+    state = dict(cfg["tabs"] or {})
+    current = state.get(page_key) if state.get(page_key) in boxes else names[0]
+    tabs = Segmented([(n, n) for n in names], current)
+
+    def show(name):
+        for n, b in boxes.items():
+            b.setVisible(n == name)
+        st = dict(cfg["tabs"] or {})
+        st[page_key] = name
+        cfg.set("tabs", st)
+
+    tabs.changed.connect(show)
+    holder = QWidget()
+    hl = QHBoxLayout(holder)
+    hl.setContentsMargins(0, 0, 0, 4)
+    hl.addWidget(tabs)
+    hl.addStretch()
+    lay.insertWidget(first, holder)
+    for n, b in boxes.items():
+        b.setVisible(n == current)
