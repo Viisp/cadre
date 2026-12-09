@@ -403,7 +403,7 @@ class RecordPage(QWidget):
                           self.cam_toggle))
         in_film = Toggle(cfg["cam_in_film"])
         in_film.toggled.connect(lambda v: self.cfg.set("cam_in_film", v))
-        c_cam.add_row(Row("Cachée pendant le film", "Dans la vidéo à la même place, mais plus sur ton écran", in_film))
+        c_cam.add_row(Row("Cachée pendant l'enregistrement", "Dans la vidéo à la même place, mais plus sur ton écran", in_film))
         self.lay.addWidget(c_cam)
         self.lay.addWidget(label("Les vidéos sont enregistrées en MP4 dans ton historique, avec leur durée.", "faint"))
         self.lay.addStretch()
@@ -565,7 +565,7 @@ class SettingsPage(QWidget):
         self.replay_hk_btn.chosen.connect(self.replay_hotkey_changed.emit)
         h3.addWidget(self.replay_keycap)
         h3.addWidget(self.replay_hk_btn)
-        self.replay_hk_row = Row("Raccourci du replay", "Garde les dernières secondes du film en cours",
+        self.replay_hk_row = Row("Raccourci du replay", "Garde les dernières secondes de l'enregistrement en cours",
                                  holder3, icon="record")
         card.add_row(self.replay_hk_row)
         self.lay.addWidget(card)
@@ -659,7 +659,7 @@ class SettingsPage(QWidget):
     def replay_hotkey_result(self, ok, text, why=""):
         if ok:
             self.replay_keycap.setText(text)
-            self.replay_hk_row.desc.setText("Garde les dernières secondes du film en cours")
+            self.replay_hk_row.desc.setText("Garde les dernières secondes de l'enregistrement en cours")
         else:
             self.replay_hk_row.desc.setText(f"{why or text + ' est déjà utilisé'}. L'ancien raccourci est conservé.")
 
