@@ -76,6 +76,45 @@ def _ts(t):
     return f"{max(0.0, t):.3f}"
 
 
+def region_box(sw, sh, aw, ah, cx=0.5, cy=0.5, zoom=1.0):
+    """Plus grand cadre au format aw:ah dans une vidéo sw x sh, réduit par zoom (1 = le plus grand), centré au mieux sur
+    (cx, cy) (fractions 0..1). Renvoie (x, y, w, h), pairs."""
+    zoom = max(1.0, zoom)
+    if sw * ah >= sh * aw:
+        h = sh / zoom
+        w = h * aw / ah
+    else:
+        w = sw / zoom
+        h = w * ah / aw
+    w, h = max(2, even(round(w))), max(2, even(round(h)))
+    w, h = min(w, even(sw)), min(h, even(sh))
+    x = min(max(0, round(cx * sw - w / 2)), sw - w)
+    y = min(max(0, round(cy * sh - h / 2)), sh - h)
+    return x - x % 2, y - y % 2, w, h
+
+
+SPLIT_BORDER = 8          # contour blanc autour de la caméra (modèle « Caméra + jeu »)
+
+
+def split_heights(top):
+    """Hauteur de la caméra (en haut) et du jeu (en bas) dans la vidéo 1080x1920, top = fraction pour la caméra."""
+    th = even(round(TIKTOK_H * min(0.7, max(0.15, top))))
+    return th, TIKTOK_H - th
+
+
+def split_filter(cam, game, top, border=SPLIT_BORDER):
+    """Filtre ffmpeg du modèle vertical : la caméra (cadre cam de la vidéo) en haut avec un contour, le jeu en bas."""
+    th, gh = split_heights(top)
+    b = border
+    cx, cy, cw, ch = cam
+    gx, gy, gw, gh_ = game
+    return (f"split[sc][sg];"
+            f"[sc]crop={cw}:{ch}:{cx}:{cy},scale={TIKTOK_W - 2 * b}:{th - 2 * b}:flags=lanczos,setsar=1,"
+            f"pad={TIKTOK_W}:{th}:{b}:{b}:white[st];"
+            f"[sg]crop={gw}:{gh_}:{gx}:{gy},scale={TIKTOK_W}:{gh}:flags=lanczos,setsar=1[sb];"
+            f"[st][sb]vstack")
+
+
 def edit_command(ff, src, keep, dst, enc="libx264", box=None, ass=False, audio=True, overlays=()):
     """Commande ffmpeg du montage. keep : parties gardées [(début, fin)] ; box : cadre 9:16 (x, y, w, h) à agrandir
     en 1080x1920 ; ass : incruster subs.ass (dossier de travail de ffmpeg, polices dans ./fonts).
@@ -87,7 +126,9 @@ def edit_command(ff, src, keep, dst, enc="libx264", box=None, ass=False, audio=T
     aud = ["-c:a", "aac", "-b:a", "192k"] if audio else []
     tail = ["-movflags", "+faststart", dst]
     post = []
-    if box:
+    if isinstance(box, dict):                 # modèle « Caméra + jeu » : {"cam": cadre, "game": cadre, "top": fraction}
+        post.append(split_filter(box["cam"], box["game"], box["top"]))
+    elif box:
         x, y, w, h = box
         post.append(f"crop={w}:{h}:{x}:{y},scale={TIKTOK_W}:{TIKTOK_H}:flags=lanczos,setsar=1")
     if ass:

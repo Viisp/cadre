@@ -298,6 +298,7 @@ class RecordPage(QWidget):
 
     start_requested = Signal()
     refresh_mics = Signal()
+    camera_toggled = Signal(bool)
     TARGETS = [("screen", "Un écran"), ("all", "Tous les écrans"), ("zone", "Une zone")]
     RATIOS = [("free", "Libre"), ("16:9", "16:9"), ("9:16", "9:16"), ("4:3", "4:3"), ("1:1", "1:1")]
 
@@ -351,6 +352,17 @@ class RecordPage(QWidget):
         self.sys_gain.currentIndexChanged.connect(lambda _: self.cfg.set("rec_sys_gain", self.sys_gain.currentData()))
         c_audio.add_row(Row("Volume du son de l'ordinateur", "Baisse-le pour que ta voix reste bien audible", self.sys_gain))
         self.lay.addWidget(c_audio)
+        self.lay.addWidget(label("Caméra", "h2"))
+        c_cam = Card()
+        self.cam_sel = Select([("Première trouvée", "")] + ([(cfg["cam_device"], cfg["cam_device"])] if cfg["cam_device"] else []),
+                              cfg["cam_device"], 330)
+        self.cam_sel.currentIndexChanged.connect(lambda _: self.cfg.set("cam_device", self.cam_sel.currentData() or ""))
+        c_cam.add_row(Row("Caméra", "Ta webcam, si tu veux te filmer en plus de l'écran", self.cam_sel, icon="video"))
+        self.cam_toggle = Toggle(False)
+        self.cam_toggle.toggled.connect(self.camera_toggled.emit)
+        c_cam.add_row(Row("Afficher la caméra", "Une petite fenêtre filmée avec l'écran. Glisse-la où tu veux, "
+                          "molette ou coin en bas à droite pour la taille, clic droit pour le miroir", self.cam_toggle))
+        self.lay.addWidget(c_cam)
         self.lay.addSpacing(4)
         c3 = Card()
         self.keycap = KeyCap(cfg["rec_hotkey_label"])
@@ -366,7 +378,27 @@ class RecordPage(QWidget):
     def showEvent(self, e):
         super().showEvent(e)
         self.reload_screens()
+        self.reload_cameras()
         self.refresh_mics.emit()
+
+    def set_camera_shown(self, on):
+        self.cam_toggle.blockSignals(True)
+        self.cam_toggle.setChecked(on)
+        self.cam_toggle.blockSignals(False)
+
+    def reload_cameras(self):
+        from .camera import cameras
+        saved = self.cfg["cam_device"]
+        names = cameras()
+        self.cam_sel.blockSignals(True)
+        self.cam_sel.clear()
+        self.cam_sel.addItem("Première trouvée", "")
+        for n in names:
+            self.cam_sel.addItem(n, n)
+        if saved and saved not in names:
+            self.cam_sel.addItem(f"{saved} (absente)", saved)
+        self.cam_sel.set_data(saved)
+        self.cam_sel.blockSignals(False)
 
     def set_mics(self, names):
         """Liste des micros (lue en arrière-plan) ; le micro choisi reste sélectionnable même s'il est débranché."""

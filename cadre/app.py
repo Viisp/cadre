@@ -1,5 +1,6 @@
 """Point d'entrée : raccourcis globaux, capture, enregistrement vidéo, historique, icône de la zone de notification."""
 import ctypes
+import json
 import sys
 import threading
 import time
@@ -271,6 +272,38 @@ def run():
         elif win.isVisible():
             win.history.refresh()
 
+    # ---------- caméra ----------
+    def set_camera(on):
+        cam = state.get("camera")
+        if on and cam is None:
+            from .ui.camera import CameraWindow
+            cam = state["camera"] = CameraWindow(cfg)
+            cam.closed.connect(lambda: set_camera(False))
+            cam.show()
+        elif not on and cam is not None:
+            state["camera"] = None
+            cam.closed.disconnect()
+            cam.close()
+        cam_act.blockSignals(True)
+        cam_act.setChecked(bool(on))
+        cam_act.blockSignals(False)
+        win.record.set_camera_shown(bool(on))
+
+    def note_camera(path):
+        """Place de la caméra dans le film (fractions de l'image) : le Montage s'en sert pour « Caméra + jeu »."""
+        cam, region = state.get("camera"), rec_ui.get("region")
+        if cam is None or region is None or not cam.isVisible():
+            return
+        g = cam.geometry().intersected(region)
+        if g.isEmpty():
+            return
+        fr = [(g.x() - region.x()) / region.width(), (g.y() - region.y()) / region.height(),
+              g.width() / region.width(), g.height() / region.height()]
+        try:
+            Path(path).with_suffix(".camera.json").write_text(json.dumps({"cam": fr}), encoding="utf-8")
+        except OSError as e:
+            log(f"place de la caméra non notée : {e}")
+
     # ---------- mini montage ----------
     def open_montage(path):
         from .ui.montage import MontageWindow       # QtMultimedia chargé seulement quand on s'en sert
@@ -286,6 +319,7 @@ def run():
         ed.activateWindow()
 
     def on_rec_stopped(path, seconds):
+        note_camera(path)
         close_rec_ui()
         if cfg["rec_sounds"]:                            # le fichier est terminé : le « ding » de fin ne peut pas y figurer
             sounds.play("stop")
@@ -341,6 +375,8 @@ def run():
     menu = QMenu()
     cap_act = QAction("Capturer", menu)
     rec_act = QAction("Enregistrer l'écran", menu)
+    cam_act = QAction("Caméra", menu)
+    cam_act.setCheckable(True)
     open_act = QAction("Ouvrir Cadre", menu)
     quit_act = QAction("Quitter", menu)
 
@@ -391,7 +427,9 @@ def run():
     rec_act.triggered.connect(toggle_recording)
     open_act.triggered.connect(show_window)
     quit_act.triggered.connect(quit_app)
-    for a in (cap_act, rec_act, open_act):
+    cam_act.toggled.connect(set_camera)
+    win.record.camera_toggled.connect(set_camera)
+    for a in (cap_act, rec_act, cam_act, open_act):
         menu.addAction(a)
     menu.addSeparator()
     menu.addAction(quit_act)

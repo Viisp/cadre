@@ -1,6 +1,7 @@
 """Fenêtre « Montage » (ouverte après chaque film) : aperçu, mini timeline avec ciseau, sous-titres automatiques
 avec les styles de Tom, format TikTok 9:16, export."""
 import copy
+import json
 import time
 from pathlib import Path
 
@@ -16,7 +17,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QStyledItemDelegate, QFrame, Q
 
 from .. import subs, system
 from ..config import ASSETS, log
-from ..montage import Export, crop_box, video_size
+from ..montage import SPLIT_BORDER, Export, crop_box, region_box, split_heights, video_size
 from ..recorder import media_duration, video_frame
 from . import icons
 from .theme import C
@@ -135,6 +136,8 @@ class Preview(QWidget):
         self.src_size = None          # taille réelle de la vidéo (pixels)
         self.center = [0.5, 0.5]      # centre du cadre TikTok, en fraction de l'image
         self.tiktok = False
+        self.split_on = False         # modèle « Caméra + jeu » : caméra en haut, jeu en bas
+        self.split = {"cam": [0.85, 0.82, 3.0], "game": [0.5, 0.5, 1.0], "top": 0.36}
         self.project = None
         self.show_subs = True
         self.t = 0.0
@@ -157,9 +160,47 @@ class Preview(QWidget):
         return QRectF((self.width() - w * k) / 2, (self.height() - h * k) / 2, w * k, h * k)
 
     def box(self):
-        """Cadre 9:16 en pixels de la vidéo (x, y, w, h)."""
+        """Cadre 9:16 en pixels de la vidéo (x, y, w, h) ; modèle « Caméra + jeu » : les deux cadres et la hauteur."""
         sw, sh = self.src_size
+        if self.split_on:
+            cam, game = self.split_boxes()
+            return {"cam": cam, "game": game, "top": self.split["top"]}
         return crop_box(sw, sh, *self.center)
+
+    def split_boxes(self):
+        sw, sh = self.src_size
+        th, gh = split_heights(self.split["top"])
+        b = SPLIT_BORDER
+        return (region_box(sw, sh, 1080 - 2 * b, th - 2 * b, *self.split["cam"]),
+                region_box(sw, sh, 1080, gh, *self.split["game"]))
+
+    def set_camera_hint(self, fr):
+        """Place de la caméra notée pendant l'enregistrement (fractions x, y, l, h) : cadre caméra posé dessus."""
+        if not fr or not self.src_size:
+            return
+        sw, sh = self.src_size
+        th, _ = split_heights(self.split["top"])
+        aw, ah = 1080 - 2 * SPLIT_BORDER, th - 2 * SPLIT_BORDER
+        cw, ch = fr[2] * sw, fr[3] * sh
+        need_w = min(cw, ch * aw / ah)                      # le cadre reste dans la caméra (pas de bout de jeu)
+        full = region_box(sw, sh, aw, ah)
+        self.split["cam"] = [fr[0] + fr[2] / 2, fr[1] + fr[3] / 2, max(1.0, full[2] / max(1.0, need_w))]
+
+    def _split_rects(self, rect):
+        """Rectangles caméra (sans le contour) et jeu dans la vidéo finale affichée."""
+        k = rect.height() / 1920
+        th, gh = split_heights(self.split["top"])
+        b = SPLIT_BORDER * k
+        top = QRectF(rect.x(), rect.y(), rect.width(), th * k)
+        return top, top.adjusted(b, b, -b, -b), QRectF(rect.x(), rect.y() + th * k, rect.width(), gh * k)
+
+    def _split_frame(self):
+        h = self.height() - 8
+        w = h * 9 / 16
+        if w > self.width() - 8:
+            w = self.width() - 8
+            h = w * 16 / 9
+        return QRectF((self.width() - w) / 2, (self.height() - h) / 2, w, h)
 
     def _box_rect(self, t):
         sw, sh = self.src_size
@@ -172,6 +213,8 @@ class Preview(QWidget):
         t = self._target()
         if t.isEmpty() or not self.src_size:
             return QRectF(), 0, 0
+        if self.split_on:
+            return self._split_frame(), 1080, 1920
         if self.tiktok:
             return self._box_rect(t), 1080, 1920
         return t, self.src_size[0], self.src_size[1]
@@ -182,9 +225,11 @@ class Preview(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         p.fillRect(self.rect(), QColor("#000000"))
         t = self._target()
-        if not self.image.isNull() and not t.isEmpty():
+        if self.split_on and self.src_size:
+            self._paint_split(p)
+        elif not self.image.isNull() and not t.isEmpty():
             p.drawImage(t, self.image)
-        if self.tiktok and self.src_size and not t.isEmpty():
+        if self.tiktok and not self.split_on and self.src_size and not t.isEmpty():
             r = self._box_rect(t)
             shade = QPainterPath()
             shade.addRect(t)
@@ -196,6 +241,45 @@ class Preview(QWidget):
         self._sub_rect = QRectF()
         if self.show_subs and self.project and self.project.words:
             self._paint_subs(p)
+
+    def _paint_split(self, p):
+        rect = self._split_frame()
+        top, cam_r, game_r = self._split_rects(rect)
+        p.fillRect(top, QColor("#ffffff"))
+        if not self.image.isNull():
+            sw, sh = self.src_size
+            kx, ky = self.image.width() / sw, self.image.height() / sh
+            for (x, y, w, h), r in zip(self.split_boxes(), (cam_r, game_r)):
+                p.drawImage(r, self.image, QRectF(x * kx, y * ky, w * kx, h * ky))
+        if self.underMouse() and not self._drag:
+            p.setPen(QColor(255, 255, 255, 200))
+            f = p.font()
+            f.setPointSizeF(8.5)
+            p.setFont(f)
+            for r, txt in ((cam_r, "Caméra : glisse pour cadrer, molette pour zoomer"),
+                           (game_r, "Jeu : glisse pour cadrer, molette pour zoomer")):
+                band = QRectF(r.x(), r.bottom() - 22, r.width(), 22)
+                p.fillRect(band, QColor(0, 0, 0, 150))
+                p.drawText(band, Qt.AlignCenter, txt)
+
+    def _split_zone(self, pos):
+        rect = self._split_frame()
+        if not rect.contains(pos):
+            return None
+        top, _, game_r = self._split_rects(rect)
+        if abs(pos.y() - game_r.top()) < 7:
+            return "top"
+        return "cam" if pos.y() < game_r.top() else "game"
+
+    def wheelEvent(self, e):
+        if not (self.split_on and self.src_size):
+            return super().wheelEvent(e)
+        zone = self._split_zone(e.position())
+        if zone in ("cam", "game"):
+            c = self.split[zone]
+            c[2] = min(8.0, max(1.0, c[2] * (1.1 if e.angleDelta().y() > 0 else 1 / 1.1)))
+            self.update()
+            self.box_moved.emit()
 
     def _paint_subs(self, p):
         rect, W, H = self.out_frame()
@@ -310,6 +394,13 @@ class Preview(QWidget):
             pos = view.pos or subs.default_pos(view.st(), W, H)
             self._drag = ("subs", e.position(), list(pos), self._cue)
             self.setCursor(Qt.ClosedHandCursor)
+        elif self.split_on and self.src_size:
+            zone = self._split_zone(e.position())
+            if zone == "top":
+                self._drag = ("top", e.position(), self.split["top"])
+            elif zone:
+                self._drag = (zone, e.position(), list(self.split[zone]))
+                self.setCursor(Qt.ClosedHandCursor)
         elif self.tiktok and self.src_size:
             self._drag = ("box", e.position(), list(self.center))
             self.setCursor(Qt.ClosedHandCursor)
@@ -317,6 +408,11 @@ class Preview(QWidget):
     def mouseMoveEvent(self, e):
         if not self._drag:
             over = self._sub_rect.contains(e.position())
+            if self.split_on and not over:
+                zone = self._split_zone(e.position())
+                self.setCursor(Qt.SizeVerCursor if zone == "top" else Qt.OpenHandCursor if zone else Qt.ArrowCursor)
+                self.update()
+                return
             self.setCursor(Qt.OpenHandCursor if over or self.tiktok else Qt.ArrowCursor)
             self.setToolTip("Glisse pour déplacer les sous-titres" if over else "")
             self.update()
@@ -336,6 +432,27 @@ class Preview(QWidget):
             self.update()
             self.subs_moved.emit()
             return
+        if kind == "top":
+            self.split["top"] = min(0.6, max(0.2, c0 + d.y() / self._split_frame().height()))
+            self.update()
+            self.box_moved.emit()
+            return
+        if kind in ("cam", "game"):
+            rect = self._split_frame()
+            _, cam_r, game_r = self._split_rects(rect)
+            r = cam_r if kind == "cam" else game_r
+            sw, sh = self.src_size
+            x, y, w, h = self.split_boxes()[0 if kind == "cam" else 1]
+            k = w / max(1.0, r.width())                    # pixels de la vidéo par pixel affiché
+            # on attrape l'image : la souris vers la droite fait glisser l'image vers la droite
+            c = [c0[0] - d.x() * k / sw, c0[1] - d.y() * k / sh, c0[2]]
+            self.split[kind] = c
+            x, y, w, h = self.split_boxes()[0 if kind == "cam" else 1]
+            self.split[kind] = [(x + w / 2) / sw, (y + h / 2) / sh, c0[2]]     # bloqué au bord : pas de zone morte
+            self._drag = (kind, e.position(), list(self.split[kind]))
+            self.update()
+            self.box_moved.emit()
+            return
         t = self._target()
         self.center = [min(1.0, max(0.0, c0[0] + d.x() / t.width())), min(1.0, max(0.0, c0[1] + d.y() / t.height()))]
         # recentrer la valeur sur la position réelle du cadre (bloqué au bord) : pas de « zone morte » au retour
@@ -353,7 +470,13 @@ class Preview(QWidget):
     def leaveEvent(self, e):
         self.update()
 
+    def set_split(self, on):
+        self.split_on = on
+        self.tiktok = False
+        self.update()
+
     def set_tiktok(self, on):
+        self.split_on = False
         self.tiktok = on
         self.setCursor(Qt.OpenHandCursor if on else Qt.ArrowCursor)
         self.update()
@@ -693,7 +816,8 @@ class MontageWindow(QWidget):
         other.setToolTip("Monter une autre vidéo de ton PC")
         other.clicked.connect(self._open_other)
         head.addWidget(other)
-        self.mode = Segmented([("full", "Original"), ("tiktok", "TikTok 9:16")], "full")
+        self.mode = Segmented([("full", "Original"), ("tiktok", "TikTok 9:16"), ("split", "Caméra + jeu")], "full")
+        self.mode.setToolTip("Caméra + jeu : vidéo verticale avec ta caméra en haut (avec contour) et le jeu en bas")
         self.mode_key = "full"
         self.mode.changed.connect(self._mode_changed)
         head.addWidget(self.mode)
@@ -1355,10 +1479,21 @@ class MontageWindow(QWidget):
 
     def _mode_changed(self, key):
         self.mode_key = key
-        tiktok = key == "tiktok"
+        tiktok = key in ("tiktok", "split")
         if tiktok and not self.preview.src_size:
             self.preview.src_size = video_size(self.path) or (self.preview.image.width(), self.preview.image.height())
-        self.preview.set_tiktok(tiktok and bool(self.preview.src_size and self.preview.src_size[0]))
+        ok = bool(self.preview.src_size and self.preview.src_size[0])
+        if key == "split" and ok:
+            if not getattr(self, "_cam_hint_done", False):
+                self._cam_hint_done = True
+                try:
+                    fr = json.loads(Path(self.path).with_suffix(".camera.json").read_text(encoding="utf-8")).get("cam")
+                except (OSError, ValueError):
+                    fr = None
+                self.preview.set_camera_hint(fr)
+            self.preview.set_split(True)
+        else:
+            self.preview.set_tiktok(tiktok and ok)
         self.export_btn.setText("Exporter pour TikTok" if tiktok else "Exporter")
 
     # ---------- export ----------
@@ -1387,7 +1522,7 @@ class MontageWindow(QWidget):
         if self.player is not None:
             self.player.pause()
         keep = self.project.keep(self.bar.duration)
-        box = self.preview.box() if self.preview.tiktok else None
+        box = self.preview.box() if (self.preview.tiktok or self.preview.split_on) else None
         ass, overlays = None, []
         if self.preview.show_subs and self.project.words:
             w, h = (1080, 1920) if box else (self.preview.src_size or (0, 0))
