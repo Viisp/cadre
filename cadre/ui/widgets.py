@@ -138,7 +138,7 @@ class Toggle(QAbstractButton):
         mix = QColor(*(int(off.getRgb()[i] + (on.getRgb()[i] - off.getRgb()[i]) * self._x) for i in range(3)))
         p.setBrush(mix)
         p.setPen(QPen(QColor(C.t2) if self.hasFocus() else QColor(C.line2), 1))
-        p.drawRoundedRect(QRectF(0.5, 0.5, self.width() - 1, self.height() - 1), 12, 12)
+        p.drawRoundedRect(QRectF(0.5, 0.5, self.width() - 1, self.height() - 1), 6, 6)
         d = 16
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(C.on_accent) if self._x > 0.5 else QColor(C.t2))
@@ -239,11 +239,11 @@ class Segmented(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         p.setPen(QPen(QColor(C.t2) if self.hasFocus() else QColor(C.line), 1))
         p.setBrush(QColor(C.bg))
-        p.drawRoundedRect(QRectF(0.5, 0.5, self.width() - 1, self.height() - 1), 10, 10)
+        p.drawRoundedRect(QRectF(0.5, 0.5, self.width() - 1, self.height() - 1), 5, 5)
         h = self.height() - 2 * self.PAD
         p.setPen(QPen(QColor(C.line2), 1))
         p.setBrush(QColor(C.raised))
-        p.drawRoundedRect(QRectF(self._x + 0.5, self.PAD + 0.5, self._seg_w - 1, h - 1), 7, 7)
+        p.drawRoundedRect(QRectF(self._x + 0.5, self.PAD + 0.5, self._seg_w - 1, h - 1), 4, 4)
         fm = QFontMetrics(self.font())
         p.setFont(self.font())
         for i, (key, text, icon) in enumerate(self._opts):

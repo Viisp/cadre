@@ -166,7 +166,7 @@ class GlassButton(QPushButton):
         w, h = base.width(), base.height()
         sink = min(0.05, 4 / max(w, h)) * max(0.0, self.press.value)     # s'enfonce de 2 px au plus, sans sortir du cadre
         r = base.adjusted(w * sink / 2, h * sink / 2, -w * sink / 2, -h * sink / 2)
-        rad = self.property("radius") or r.height() / 2      # pastille, sauf rayon imposé (fenêtre Montage)
+        rad = self.property("radius") or 5                    # coins presque droits (règle anti-IA de Tom)
         shape = QPainterPath()
         shape.addRoundedRect(r, rad, rad)
         light = self.kind == "primary"
