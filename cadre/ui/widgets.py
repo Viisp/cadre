@@ -132,17 +132,24 @@ class Toggle(QAbstractButton):
     knob = Property(float, _get, _set)
 
     def paintEvent(self, _):
+        # interrupteur façon Geist (référence de Tom) : piste pilule, rond clair avec une ombre fine, accent quand activé
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        on, off = QColor(C.t1), QColor(C.raised)
+        if not self.isEnabled():
+            p.setOpacity(0.45)
+        w, h = self.width(), self.height()
+        off, on = QColor("#0a0a0a"), QColor(C.accent)
         mix = QColor(*(int(off.getRgb()[i] + (on.getRgb()[i] - off.getRgb()[i]) * self._x) for i in range(3)))
         p.setBrush(mix)
-        p.setPen(QPen(QColor(C.t2) if self.hasFocus() else QColor(C.line2), 1))
-        p.drawRoundedRect(QRectF(0.5, 0.5, self.width() - 1, self.height() - 1), 6, 6)
-        d = 16
+        p.setPen(QPen(QColor(255, 255, 255, 60 if self.hasFocus() else 36), 1))
+        p.drawRoundedRect(QRectF(0.5, 0.5, w - 1, h - 1), (h - 1) / 2, (h - 1) / 2)
+        d = h - 2
+        x = 1 + (w - d - 2) * self._x
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(C.on_accent) if self._x > 0.5 else QColor(C.t2))
-        p.drawEllipse(QRectF(4 + (self.width() - d - 8) * self._x, (self.height() - d) / 2, d, d))
+        p.setBrush(QColor(0, 0, 0, 70))
+        p.drawEllipse(QRectF(x - 0.5, 1.5, d + 1, d + 1))
+        p.setBrush(QColor("#ededed"))
+        p.drawEllipse(QRectF(x, 1, d, d))
 
 
 class Segmented(QWidget):
