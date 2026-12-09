@@ -1,9 +1,9 @@
 """Composants maison : carte, ligne de réglage, interrupteur, contrôle segmenté, sélecteur, progression."""
 import re
 
-from PySide6.QtCore import Property, QEasingCurve, QPropertyAnimation, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import Property, QEasingCurve, QEvent, QPropertyAnimation, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPen
-from PySide6.QtWidgets import (QAbstractButton, QComboBox, QFrame, QHBoxLayout, QLabel, QMenu,
+from PySide6.QtWidgets import (QAbstractButton, QComboBox, QFrame, QHBoxLayout, QLabel, QMenu, QToolTip,
                                QPushButton, QSizePolicy, QVBoxLayout, QWidget)
 
 from . import icons
@@ -179,8 +179,9 @@ class Segmented(QWidget):
     changed = Signal(str)
     PAD = 3
 
-    def __init__(self, options, value):
+    def __init__(self, options, value, tips=None):
         super().__init__()
+        self._tips = tips or {}            # explication propre à chaque choix, au survol
         self._opts = [(o[0], o[1], o[2] if len(o) > 2 else None) for o in options]
         self._value = value
         self._hover = -1
@@ -243,6 +244,18 @@ class Segmented(QWidget):
     def leaveEvent(self, e):
         self._hover = -1
         self.update()
+
+    def event(self, e):
+        if e.type() == QEvent.ToolTip:
+            i = self._at(e.position().x() if hasattr(e, "position") else e.pos().x())
+            tip = self._tips.get(self._opts[i][0]) if i >= 0 else None
+            if tip:
+                QToolTip.showText(e.globalPos(), tip, self)
+                return True
+            QToolTip.hideText()
+            e.ignore()
+            return False                   # pas d'explication propre : celle de la ligne s'affiche
+        return super().event(e)
 
     def mousePressEvent(self, e):
         i = self._at(e.position().x())

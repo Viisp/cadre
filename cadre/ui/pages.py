@@ -330,7 +330,10 @@ class RecordPage(QWidget):
 
         self.lay.addWidget(label("Que filmer ?", "h2"))
         c1 = Card()
-        self.target = Segmented(self.TARGETS, cfg["rec_target"])
+        self.target = Segmented(self.TARGETS, cfg["rec_target"],
+                                {"screen": "Tout un écran", "all": "Tes deux écrans côte à côte",
+                                 "window": "Seulement une fenêtre, même si tu vas sur le bureau",
+                                 "zone": "Un rectangle que tu dessines"})
         self.target.changed.connect(self._set_target)
         c1.add_row(Row("Source", "Ce qui sera filmé", self.target, icon="scan"))
         self.keycap = KeyCap(cfg["rec_hotkey_label"].replace("Maj", "Shift"))
@@ -587,42 +590,53 @@ class SettingsPage(QWidget):
         self.dir_row = Row("Dossier des captures", cfg["folder"], box, icon="folder")
         self.dir_row.desc.show()                         # le chemin reste visible
         card2.add_row(self.dir_row)
-        fmt = Segmented([("png", "PNG"), ("jpg", "JPG")], cfg["format"])
+        fmt = Segmented([("png", "PNG"), ("jpg", "JPG")], cfg["format"],
+                        {"png": "Sans perte, idéal pour du texte", "jpg": "Plus léger, idéal pour les photos"})
         fmt.changed.connect(lambda v: cfg.set("format", v))
-        card2.add_row(Row("Format des photos", "Pour les captures. PNG : sans perte, idéal pour du texte. JPG : plus léger",
+        card2.add_row(Row("Format des photos", "Pour les captures d'écran",
                           fmt, icon="image"))
-        vfmt = Segmented([("mp4", "MP4"), ("mkv", "MKV")], cfg["rec_container"])
+        vfmt = Segmented([("mp4", "MP4"), ("mkv", "MKV")], cfg["rec_container"],
+                         {"mp4": "Se lit partout", "mkv": "Comme OBS : rien n'est perdu si le PC plante"})
         vfmt.changed.connect(lambda v: cfg.set("rec_container", v))
-        card2.add_row(Row("Format des vidéos", "MP4 : se lit partout. MKV : comme OBS, rien n'est perdu si le PC plante",
+        card2.add_row(Row("Format des vidéos", "Pour les enregistrements",
                           vfmt, icon="video"))
         self.lay.addWidget(card2)
         self.lay.addSpacing(8)
 
         self.lay.addWidget(label("Vidéo", "h2"))
         card4 = Card()
-        fps = Segmented([("30", "30"), ("60", "60"), ("120", "120")], str(cfg["fps"]))
+        fps = Segmented([("30", "30"), ("60", "60"), ("120", "120")], str(cfg["fps"]),
+                        {"30": "Pour un écran qui bouge peu", "60": "Fluide, bien pour les jeux", "120": "Très fluide, plus lourd"})
         fps.changed.connect(lambda v: cfg.set("fps", int(v)))
-        card4.add_row(Row("Images par seconde", "30 : écran fixe. 60 : fluide. 120 : très fluide, plus lourd", fps,
+        card4.add_row(Row("Images par seconde", "Plus il y en a, plus c'est fluide", fps,
                           icon="record"))
-        size = Segmented([("0", "Écran"), ("1080", "1080p"), ("720", "720p")], str(cfg["rec_height"]))
+        size = Segmented([("0", "Écran"), ("1080", "1080p"), ("720", "720p")], str(cfg["rec_height"]),
+                         {"0": "La taille de ton écran", "1080": "Plus léger à partager", "720": "Encore plus léger"})
         size.changed.connect(lambda v: cfg.set("rec_height", int(v)))
-        card4.add_row(Row("Définition", "1080p ou 720p : vidéo plus légère à partager", size))
-        quality = Segmented([("light", "Légère"), ("normal", "Normale"), ("high", "Haute"), ("max", "Max")], cfg["rec_quality"])
+        card4.add_row(Row("Définition", "La taille de la vidéo", size))
+        quality = Segmented([("light", "Légère"), ("normal", "Normale"), ("high", "Haute"), ("max", "Max")], cfg["rec_quality"],
+                            {"light": "Petit fichier, un peu moins net", "normal": "Le bon équilibre",
+                             "high": "Plus net, fichier plus gros", "max": "Le plus net, très gros fichier"})
         quality.changed.connect(lambda v: cfg.set("rec_quality", v))
         card4.add_row(Row("Qualité de l'image", "Plus haute : plus net, fichier plus gros", quality))
-        codec = Segmented([("h264", "H.264"), ("hevc", "H.265")], cfg["rec_codec"])
+        codec = Segmented([("h264", "H.264"), ("hevc", "H.265")], cfg["rec_codec"],
+                          {"h264": "Se lit partout", "hevc": "Même qualité, fichiers deux fois plus légers"})
         codec.changed.connect(lambda v: cfg.set("rec_codec", v))
-        card4.add_row(Row("Format vidéo", "H.264 : se lit partout. H.265 : même qualité, fichiers deux fois plus légers", codec))
-        audio_q = Segmented([("128", "128k"), ("160", "160k"), ("320", "320k")], str(cfg["rec_audio_kbps"]))
+        card4.add_row(Row("Format vidéo", "La façon dont l'image est compressée", codec))
+        audio_q = Segmented([("128", "128k"), ("160", "160k"), ("320", "320k")], str(cfg["rec_audio_kbps"]),
+                            {"128": "Léger, suffit pour la voix", "160": "Bien pour la voix et le son de l'ordinateur",
+                             "320": "Pour de la musique"})
         audio_q.changed.connect(lambda v: cfg.set("rec_audio_kbps", int(v)))
-        card4.add_row(Row("Qualité du son", "160k suffit pour la voix et le son de l'ordinateur. 320k : pour de la musique", audio_q))
+        card4.add_row(Row("Qualité du son", "Plus haut : son plus fidèle", audio_q))
         cursor = Toggle(cfg["cursor"])
         cursor.toggled.connect(lambda v: cfg.set("cursor", v))
         card4.add_row(Row("Montrer le curseur", "Dans les enregistrements d'écran", cursor))
-        hint = Segmented([("dot", "Point rouge"), ("line", "Liseré"), ("off", "Barre fixe")], cfg["rec_hint"])
+        hint = Segmented([("dot", "Point rouge"), ("line", "Liseré"), ("off", "Barre fixe")], cfg["rec_hint"],
+                         {"dot": "Barre cachée, un petit point rouge en haut. Souris tout en haut pour la voir",
+                          "line": "Barre cachée, un fin trait rouge en haut. Souris tout en haut pour la voir",
+                          "off": "Barre toujours visible"})
         hint.changed.connect(lambda v: cfg.set("rec_hint", v))
-        hint_row = Row("Barre pendant l'enregistrement", "Rangée : souris tout en haut pour l'afficher", hint)
-        hint_row.setToolTip("Barre cachée : souris tout en haut pour la voir.\nBarre fixe : toujours visible.")
+        hint_row = Row("Barre pendant l'enregistrement", "Ce qui reste à l'écran pendant l'enregistrement", hint)
         card4.add_row(hint_row)
         sounds = Toggle(cfg["rec_sounds"])
         sounds.toggled.connect(lambda v: cfg.set("rec_sounds", v))
