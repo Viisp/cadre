@@ -440,6 +440,7 @@ def run():
             cfg.set("replay_hotkey_mods", mods)
             cfg.set("replay_hotkey_label", text)
             win.settings.replay_hotkey_result(True, text)
+            win.record.set_replay_hotkey_text(text)
             set_replay(cfg["replay_on"] and replay.active)
         else:
             register(replay_hotkey, *old, quiet=True)

@@ -333,6 +333,9 @@ class RecordPage(QWidget):
         self.target = Segmented(self.TARGETS, cfg["rec_target"])
         self.target.changed.connect(self._set_target)
         c1.add_row(Row("Source", "Ce qui sera filmé", self.target, icon="scan"))
+        self.keycap = KeyCap(cfg["rec_hotkey_label"].replace("Maj", "Shift"))
+        c1.add_row(Row("Raccourci d'enregistrement", "Démarre, puis arrête. La barre n'est jamais filmée", self.keycap,
+                       icon="keyboard"))
         self.lay.addWidget(c1)
 
         self.screen_card = Card()
@@ -383,6 +386,9 @@ class RecordPage(QWidget):
         self.replay_len = Select([("15 s", 15), ("30 s", 30), ("1 min", 60), ("2 min", 120)], cfg["replay_seconds"], 110)
         self.replay_len.currentIndexChanged.connect(self._replay_len)
         c_rep.add_row(Row("Durée gardée", "Ce que contient la vidéo du replay", self.replay_len))
+        self.replay_keycap = KeyCap(cfg["replay_hotkey_label"].replace("Maj", "Shift"))
+        c_rep.add_row(Row("Raccourci du replay", "Garde les dernières secondes. Se change dans Réglages", self.replay_keycap,
+                          icon="keyboard"))
         self.lay.addWidget(c_rep)
 
         self.lay.addWidget(label("Caméra", "h2"))
@@ -399,11 +405,6 @@ class RecordPage(QWidget):
         in_film.toggled.connect(lambda v: self.cfg.set("cam_in_film", v))
         c_cam.add_row(Row("Cachée pendant le film", "Dans la vidéo à la même place, mais plus sur ton écran", in_film))
         self.lay.addWidget(c_cam)
-        self.lay.addSpacing(4)
-        c3 = Card()
-        self.keycap = KeyCap(cfg["rec_hotkey_label"].replace("Maj", "Shift"))
-        c3.add_row(Row("Raccourci", "Démarre, puis arrête. La barre n'est jamais filmée", self.keycap, icon="keyboard"))
-        self.lay.addWidget(c3)
         self.lay.addWidget(label("Les vidéos sont enregistrées en MP4 dans ton historique, avec leur durée.", "faint"))
         self.lay.addStretch()
         make_tabs(self.lay, cfg, "record")
@@ -411,6 +412,9 @@ class RecordPage(QWidget):
 
     def set_hotkey_text(self, text):
         self.keycap.setText(text)
+
+    def set_replay_hotkey_text(self, text):
+        self.replay_keycap.setText(text)
 
     def showEvent(self, e):
         super().showEvent(e)
