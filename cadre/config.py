@@ -45,9 +45,10 @@ DEFAULTS = {
     "rec_open_montage": True,   # après un enregistrement, ouvrir la fenêtre « Couper la vidéo »
     "replay_on": False,         # replay : garder en continu les dernières secondes de l'écran
     "replay_seconds": 30,
-    "replay_hotkey_vk": 0x79,   # Shift + F10 : enregistrer le replay
-    "replay_hotkey_mods": 0x4,
-    "replay_hotkey_label": "Shift + F10",
+    "replay_hotkey_vk": 0x7A,   # F11 : enregistrer le replay (choix de Tom)
+    "replay_hotkey_mods": 0,
+    "replay_hotkey_label": "F11",
+    "folds": {},                # sections des réglages ouvertes / fermées
     "cam_device": "",           # caméra (webcam) affichée à l'écran, vide = la première trouvée
     "cam_geom": [],             # place et taille de la fenêtre caméra [x, y, l, h]
     "cam_mirror": True,         # caméra en miroir (comme dans une glace)
@@ -64,6 +65,8 @@ class Config:
         except (OSError, ValueError):
             saved = {}
         self.data = {**DEFAULTS, **saved}
+        if self.data.get("replay_hotkey_label") == "Shift + F10":     # ancien raccourci par défaut (1.2.38) : F11
+            self.data.update(replay_hotkey_vk=0x7A, replay_hotkey_mods=0, replay_hotkey_label="F11")
         if saved.get("config_version", 1) < 2:         # version 1 : Ctrl+C enregistrait aussi l'image ; ce n'est plus voulu
             self.data["autosave"] = False
             self.data["config_version"] = 2

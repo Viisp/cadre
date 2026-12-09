@@ -377,3 +377,58 @@ class Progress(QWidget):
             x = -seg + (w + seg) * self._t
             p.setClipRect(QRectF(0, 0, w, h))
             p.drawRoundedRect(QRectF(x, 0, seg, h), 2, 2)
+
+
+def make_folds(lay, cfg, keep_open=()):
+    """Sections repliables : chaque titre (QLabel « h2 ») devient un bouton ▸ / ▾ qui cache ou montre ce qui le suit,
+    jusqu'au titre suivant. L'état est gardé dans les réglages (clé folds). keep_open : titres ouverts par défaut."""
+    from PySide6.QtWidgets import QLabel, QVBoxLayout as _V
+    items, i = [], 0
+    while i < lay.count():
+        items.append(lay.itemAt(i))
+        i += 1
+    groups, cur = [], None
+    for it in items:
+        w = it.widget()
+        if isinstance(w, QLabel) and w.objectName() == "h2":
+            cur = [w, []]
+            groups.append(cur)
+        elif cur is not None and w is not None:
+            cur[1].append(w)
+        elif w is None:
+            cur = None                                  # espace ou ressort : fin de la section
+    state = dict(cfg["folds"] or {})
+    for title, ws in groups:
+        if not ws:
+            continue
+        name = title.text()
+        box = QWidget()
+        bl = _V(box)
+        bl.setContentsMargins(0, 0, 0, 0)
+        bl.setSpacing(lay.spacing() if lay.spacing() >= 0 else 8)
+        pos = lay.indexOf(ws[0])
+        for w in ws:
+            lay.removeWidget(w)
+            bl.addWidget(w)
+        lay.insertWidget(pos, box)
+        head = QPushButton()
+        head.setObjectName("fold")
+        head.setCursor(Qt.PointingHandCursor)
+        head.setStyleSheet("QPushButton#fold { background: transparent; border: none; text-align: left; padding: 2px 0;"
+                           " min-height: 26px; font-size: 13px; font-weight: 500; }"
+                           "QPushButton#fold:hover { color: white; }")
+        lay.replaceWidget(title, head)
+        title.hide()
+
+        def apply(open_, head=head, box=box, name=name):
+            head.setText(("▾  " if open_ else "▸  ") + name)
+            box.setVisible(open_)
+
+        def flip(_=False, name=name, apply=apply):
+            st = dict(cfg["folds"] or {})
+            st[name] = not st.get(name, name in keep_open)
+            cfg.set("folds", st)
+            apply(st[name])
+
+        head.clicked.connect(flip)
+        apply(state.get(name, name in keep_open))

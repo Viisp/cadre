@@ -12,7 +12,7 @@ from ..history import ThumbJob, is_video, list_entries, new_signals
 from . import icons
 from .glass import GlassButton
 from .theme import C
-from .widgets import Card, Elided, MultiSelect, Row, Segmented, Select, Toggle, button, label
+from .widgets import Card, Elided, MultiSelect, Row, Segmented, Select, Toggle, button, label, make_folds
 from ..version import VERSION
 
 CARD_W, THUMB_W, THUMB_H, GAP = 232, 208, 128, 14
@@ -357,9 +357,8 @@ class RecordPage(QWidget):
         c_rep = Card()
         self.replay_toggle = Toggle(cfg["replay_on"])
         self.replay_toggle.toggled.connect(lambda v: (self.cfg.set("replay_on", v), self.replay_toggled.emit(v)))
-        c_rep.add_row(Row("Replay hors enregistrement", "Pendant un film, le raccourci du replay garde toujours ses dernières "
-                          "secondes. Activé : Cadre garde aussi l'écran en continu le reste du temps (comme ShadowPlay)",
-                          self.replay_toggle, icon="record"))
+        c_rep.add_row(Row("Replay en continu", "Garde les dernières secondes même sans enregistrer", self.replay_toggle,
+                          icon="record"))
         self.replay_len = Select([("15 s", 15), ("30 s", 30), ("1 min", 60), ("2 min", 120)], cfg["replay_seconds"], 110)
         self.replay_len.currentIndexChanged.connect(self._replay_len)
         c_rep.add_row(Row("Durée gardée", "Ce que contient la vidéo du replay", self.replay_len))
@@ -378,11 +377,12 @@ class RecordPage(QWidget):
         self.lay.addWidget(c_cam)
         self.lay.addSpacing(4)
         c3 = Card()
-        self.keycap = KeyCap(cfg["rec_hotkey_label"])
+        self.keycap = KeyCap(cfg["rec_hotkey_label"].replace("Maj", "Shift"))
         c3.add_row(Row("Raccourci", "Démarre, puis arrête. La barre n'est jamais filmée", self.keycap, icon="keyboard"))
         self.lay.addWidget(c3)
         self.lay.addWidget(label("Les vidéos sont enregistrées en MP4 dans ton historique, avec leur durée.", "faint"))
         self.lay.addStretch()
+        make_folds(self.lay, cfg, ("Que filmer ?", "Son"))
         self._sync()
 
     def set_hotkey_text(self, text):
@@ -476,7 +476,7 @@ class SettingsPage(QWidget):
         h = QHBoxLayout(holder)
         h.setContentsMargins(0, 0, 0, 0)
         h.setSpacing(10)
-        self.keycap = KeyCap(cfg["hotkey_label"])
+        self.keycap = KeyCap(cfg["hotkey_label"].replace("Maj", "Shift"))
         self.hk_btn = HotkeyButton()
         self.hk_btn.chosen.connect(self.hotkey_changed.emit)
         h.addWidget(self.keycap)
@@ -487,7 +487,7 @@ class SettingsPage(QWidget):
         h2 = QHBoxLayout(holder2)
         h2.setContentsMargins(0, 0, 0, 0)
         h2.setSpacing(10)
-        self.rec_keycap = KeyCap(cfg["rec_hotkey_label"])
+        self.rec_keycap = KeyCap(cfg["rec_hotkey_label"].replace("Maj", "Shift"))
         self.rec_hk_btn = HotkeyButton()
         self.rec_hk_btn.chosen.connect(self.rec_hotkey_changed.emit)
         h2.addWidget(self.rec_keycap)
@@ -498,12 +498,12 @@ class SettingsPage(QWidget):
         h3 = QHBoxLayout(holder3)
         h3.setContentsMargins(0, 0, 0, 0)
         h3.setSpacing(10)
-        self.replay_keycap = KeyCap(cfg["replay_hotkey_label"])
+        self.replay_keycap = KeyCap(cfg["replay_hotkey_label"].replace("Maj", "Shift"))
         self.replay_hk_btn = HotkeyButton()
         self.replay_hk_btn.chosen.connect(self.replay_hotkey_changed.emit)
         h3.addWidget(self.replay_keycap)
         h3.addWidget(self.replay_hk_btn)
-        self.replay_hk_row = Row("Raccourci du replay", "Enregistre les dernières secondes (replay activé dans Enregistrer)",
+        self.replay_hk_row = Row("Raccourci du replay", "Garde les dernières secondes du film en cours",
                                  holder3, icon="record")
         card.add_row(self.replay_hk_row)
         self.lay.addWidget(card)
@@ -578,6 +578,7 @@ class SettingsPage(QWidget):
                           f"Activé : s'installe tout seul. Désactivé : Cadre demande d'abord. Version {VERSION}", upd))
         self.lay.addWidget(card3)
         self.lay.addStretch()
+        make_folds(self.lay, cfg, ("Capture",))
 
     def set_encoder(self, name):
         texts = {"h264_nvenc": "Carte graphique NVIDIA : encodage rapide, sans charge sur le processeur",
@@ -595,7 +596,7 @@ class SettingsPage(QWidget):
     def replay_hotkey_result(self, ok, text, why=""):
         if ok:
             self.replay_keycap.setText(text)
-            self.replay_hk_row.desc.setText("Enregistre les dernières secondes (replay activé dans Enregistrer)")
+            self.replay_hk_row.desc.setText("Garde les dernières secondes du film en cours")
         else:
             self.replay_hk_row.desc.setText(f"{why or text + ' est déjà utilisé'}. L'ancien raccourci est conservé.")
 
