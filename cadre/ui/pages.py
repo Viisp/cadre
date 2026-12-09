@@ -315,7 +315,7 @@ class RecordPage(QWidget):
     refresh_mics = Signal()
     camera_toggled = Signal(bool)
     replay_toggled = Signal(bool)
-    TARGETS = [("screen", "Un écran"), ("all", "Tous les écrans"), ("window", "Une fenêtre"), ("zone", "Une zone")]
+    TARGETS = [("screen", "Écran"), ("all", "Tous"), ("window", "Fenêtre"), ("zone", "Zone")]
     RATIOS = [("free", "Libre"), ("16:9", "16:9"), ("9:16", "9:16"), ("4:3", "4:3"), ("1:1", "1:1")]
 
     def __init__(self, cfg):
@@ -331,7 +331,7 @@ class RecordPage(QWidget):
         self.lay.addWidget(label("Que filmer ?", "h2"))
         c1 = Card()
         self.target = Segmented(self.TARGETS, cfg["rec_target"],
-                                {"screen": "Tout un écran", "all": "Tes deux écrans côte à côte",
+                                {"screen": "Un écran entier", "all": "Tous tes écrans côte à côte",
                                  "window": "Seulement une fenêtre, même si tu vas sur le bureau",
                                  "zone": "Un rectangle que tu dessines"})
         self.target.changed.connect(self._set_target)
@@ -357,7 +357,7 @@ class RecordPage(QWidget):
         self.zone_card = Card()
         self.ratio = Segmented(self.RATIOS, cfg["rec_ratio"])
         self.ratio.changed.connect(lambda v: self.cfg.set("rec_ratio", v))
-        self.zone_card.add_row(Row("Format de la zone", "Libre, ou un format verrouillé", self.ratio, icon="rect"))
+        self.zone_card.add_row(Row("Format", "La forme de la zone : libre, ou verrouillée", self.ratio, icon="rect"))
         self.lay.addWidget(self.zone_card)
 
         self.lay.addWidget(label("Son", "h2"))
@@ -375,7 +375,7 @@ class RecordPage(QWidget):
         from ..recorder import list_outputs
         outputs = MultiSelect(list_outputs, cfg["rec_outputs"], "Sortie par défaut")
         outputs.changed.connect(lambda v: self.cfg.set("rec_outputs", v))
-        c_audio.add_row(Row("Sorties enregistrées", "Une ou plusieurs (ex. Sonar Game + Chat + Media)", outputs))
+        c_audio.add_row(Row("Sorties son", "Une ou plusieurs (ex. Sonar Game + Chat + Media)", outputs))
         self.sys_gain = Select([("50 %", 0.5), ("75 %", 0.75), ("100 %", 1.0)], cfg["rec_sys_gain"], 110)
         self.sys_gain.currentIndexChanged.connect(lambda _: self.cfg.set("rec_sys_gain", self.sys_gain.currentData()))
         c_audio.add_row(Row("Volume du son de l'ordinateur", "Baisse-le pour que ta voix reste bien audible", self.sys_gain))
@@ -408,9 +408,8 @@ class RecordPage(QWidget):
         in_film.toggled.connect(lambda v: self.cfg.set("cam_in_film", v))
         c_cam.add_row(Row("Cachée pendant l'enregistrement", "Dans la vidéo à la même place, mais plus sur ton écran", in_film))
         self.lay.addWidget(c_cam)
-        self.lay.addWidget(label("Les vidéos sont enregistrées en MP4 dans ton historique, avec leur durée.", "faint"))
         self.lay.addStretch()
-        make_tabs(self.lay, cfg, "record")
+        make_tabs(self.lay, cfg, "record", side=True)
         self._sync()
 
     def set_hotkey_text(self, text):

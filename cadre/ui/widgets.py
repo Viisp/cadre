@@ -553,7 +553,7 @@ def _side_menu(lay, cfg, page_key, boxes, current):
     hl.setSpacing(0)
     menu = QWidget()
     menu.setObjectName("submenu")
-    menu.setFixedWidth(168)
+    menu.setFixedWidth(150)
     menu.setStyleSheet(
         f"QPushButton {{ background: transparent; color: {C.t2}; border: none; border-radius: 4px; text-align: left;"
         f" padding: 0 10px; min-height: 32px; max-height: 32px; font-size: 13px; }}"
