@@ -8,6 +8,7 @@ from .. import system
 from ..config import ASSETS
 from . import icons
 from .pages import HistoryPage, RecordPage, SettingsPage
+from .palette import install as install_palette
 from .theme import C
 from .widgets import label
 
@@ -78,6 +79,7 @@ class MainWindow(QMainWindow):
 
         lay.addWidget(side)
         lay.addWidget(self.stack, 1)
+        install_palette(self)
 
     def set_hotkey_text(self, text, rec_text=""):
         self.footer.setText(f"Capture : {text}\nVidéo : {rec_text}" if rec_text else f"Capture : {text}")

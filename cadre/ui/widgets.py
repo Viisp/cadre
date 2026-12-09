@@ -99,6 +99,7 @@ class Row(QWidget):
 
     def __init__(self, title, desc="", control=None, icon=None):
         super().__init__()
+        self.title = title          # pour la recherche Ctrl + K
         self.setMinimumHeight(50)
         lay = QHBoxLayout(self)
         lay.setContentsMargins(18, 8, 18, 8)
@@ -506,6 +507,9 @@ def make_tabs(lay, cfg, page_key):
         cfg.set("tabs", st)
 
     tabs.changed.connect(show)
+    for n, b in boxes.items():          # Ctrl + K : ouvrir l'onglet qui contient le réglage cherché
+        b.tab_name = n
+        b.reveal_tab = lambda n=n: (tabs.set_value(n), show(n))
     holder = QWidget()
     hl = QHBoxLayout(holder)
     hl.setContentsMargins(0, 0, 0, 4)

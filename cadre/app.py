@@ -25,6 +25,7 @@ from .ui.overlay import Overlay
 from .ui.live import bring_to_front, open_live
 from .ui.record import RecordBar, RecordFrame, exclude_from_capture
 from .ui.theme import QSS
+from .ui.notice import notify
 from .ui.window import MainWindow
 from .version import VERSION
 
@@ -134,10 +135,10 @@ def run():
                     QGuiApplication.clipboard().setImage(image)
                     if cfg["autosave"]:
                         save_capture(image, cfg["folder"], cfg["format"])
-                    tray.showMessage("Copié", "L'image est dans le presse-papiers.", QSystemTrayIcon.Information, 1800)
+                    notify("Copié", "L'image est dans le presse-papiers", 1800)
                 elif action == "save":
                     path = save_capture(image, cfg["folder"], cfg["format"])
-                    tray.showMessage("Enregistré", Path(path).name, QSystemTrayIcon.Information, 2200)
+                    notify("Enregistré", Path(path).name, 2200)
                 elif action == "saveas":
                     start = str(Path(cfg["folder"]) / "Capture.png")
                     path, _ = QFileDialog.getSaveFileName(None, "Enregistrer la capture", start, "PNG (*.png);;JPEG (*.jpg)")
@@ -352,8 +353,7 @@ def run():
     def on_replay_saved(path):
         if cfg["rec_sounds"]:
             sounds.play("stop")
-        tray.showMessage("Replay enregistré", f"{Path(path).name}  ·  {cfg['replay_seconds']} dernières secondes",
-                         QSystemTrayIcon.Information, 3500)
+        notify("Replay enregistré", f"{cfg['replay_seconds']} dernières secondes", 3000)
         if win.isVisible():
             win.history.refresh()
 
@@ -415,7 +415,7 @@ def run():
         QTimer.singleShot(1500, start_replay)
         if cfg["rec_sounds"]:                            # le fichier est terminé : le « ding » de fin ne peut pas y figurer
             sounds.play("stop")
-        tray.showMessage("Vidéo enregistrée", f"{Path(path).name}  ·  {int(seconds)} s", QSystemTrayIcon.Information, 3500)
+        notify("Vidéo enregistrée", f"{Path(path).name}  ·  {int(seconds)} s", 3000)
         if cfg["rec_open_montage"]:
             QTimer.singleShot(200, lambda: open_montage(path))
 

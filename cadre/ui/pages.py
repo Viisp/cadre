@@ -244,10 +244,25 @@ class HistoryPage(QWidget):
         self.refresh()
 
 
-class KeyCap(QLabel):
+class KeyCap(QWidget):
+    """Raccourci affiché touche par touche : « Shift + F12 » donne deux petites touches."""
+
     def __init__(self, text=""):
-        super().__init__(text)
-        self.setObjectName("key")
+        super().__init__()
+        self._lay = QHBoxLayout(self)
+        self._lay.setContentsMargins(0, 0, 0, 0)
+        self._lay.setSpacing(4)
+        self.setText(text)
+
+    def setText(self, text):
+        while self._lay.count():
+            w = self._lay.takeAt(0).widget()
+            if w:
+                w.deleteLater()
+        for k in [k.strip() for k in text.split("+") if k.strip()] or ["—"]:
+            lb = QLabel(k)
+            lb.setObjectName("key")
+            self._lay.addWidget(lb)
 
 
 class HotkeyButton(GlassButton):
