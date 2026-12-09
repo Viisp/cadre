@@ -101,3 +101,82 @@ def screen_list():
         g = s.geometry()
         out.append((f"Écran {i + 1}{' (principal)' if s == primary else ''}  ·  {g.width()} × {g.height()}", g, s.devicePixelRatio()))
     return out
+
+
+_kernel32.OpenProcess.restype = wintypes.HANDLE
+_kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+_kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+_kernel32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR,
+                                                  ctypes.POINTER(wintypes.DWORD)]
+
+
+def _exe_of(hwnd):
+    pid = wintypes.DWORD(0)
+    _user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    h = _kernel32.OpenProcess(0x1000, False, pid.value)          # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return ""
+    try:
+        buf = ctypes.create_unicode_buffer(1024)
+        size = wintypes.DWORD(1024)
+        if _kernel32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
+            return buf.value.replace("/", "\\").split("\\")[-1]
+        return ""
+    finally:
+        _kernel32.CloseHandle(h)
+
+
+def app_windows():
+    """Fenêtres d'applications visibles (pour « Une fenêtre ») : [(hwnd, titre, exe)], la plus haute en premier.
+    Cadre lui-même est exclu."""
+    import os
+    out, me = [], os.getpid()
+
+    def visit(hwnd, _):
+        if not _user32.IsWindowVisible(hwnd):
+            return True
+        cloaked = wintypes.DWORD(0)
+        _dwm.DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, ctypes.byref(cloaked), 4)
+        if cloaked.value:
+            return True
+        ex = _user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+        if ex & WS_EX_TOOLWINDOW and not ex & WS_EX_APPWINDOW:
+            return True
+        n = _user32.GetWindowTextLengthW(hwnd)
+        if n <= 0:
+            return True
+        title = ctypes.create_unicode_buffer(n + 1)
+        _user32.GetWindowTextW(hwnd, title, n + 1)
+        cls = ctypes.create_unicode_buffer(256)
+        _user32.GetClassNameW(hwnd, cls, 256)
+        if cls.value in SKIP_CLASSES:
+            return True
+        pid = wintypes.DWORD(0)
+        _user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if pid.value == me:
+            return True
+        out.append((int(hwnd), title.value, _exe_of(hwnd)))
+        return True
+
+    _user32.EnumWindows(_ENUMPROC(visit), 0)
+    return out
+
+
+def find_window(exe, title=""):
+    """La fenêtre choisie, retrouvée par son programme (stable d'une fois à l'autre), sinon par son titre."""
+    wins = app_windows()
+    for hwnd, t, e in wins:
+        if exe and e.lower() == exe.lower():
+            return hwnd, t
+    for hwnd, t, e in wins:
+        if title and t == title:
+            return hwnd, t
+    return None, ""
+
+
+def window_rect(hwnd, scale=1.0):
+    """Rectangle de la fenêtre en pixels logiques (pour placer la barre)."""
+    r = wintypes.RECT()
+    if _dwm.DwmGetWindowAttribute(wintypes.HWND(hwnd), DWMWA_EXTENDED_FRAME_BOUNDS, ctypes.byref(r), ctypes.sizeof(r)) != 0:
+        _user32.GetWindowRect(wintypes.HWND(hwnd), ctypes.byref(r))
+    return QRect(round(r.left / scale), round(r.top / scale), round((r.right - r.left) / scale), round((r.bottom - r.top) / scale))

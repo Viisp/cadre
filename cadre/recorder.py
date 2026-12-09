@@ -239,6 +239,19 @@ def list_mics():
     return list(dict.fromkeys(re.findall(r'"([^"]+)"\s+\(audio\)', r.stderr)))
 
 
+def list_cameras():
+    """Noms DirectShow des caméras (pour les mettre dans le film avec ffmpeg)."""
+    ff = ffmpeg_path()
+    if not ff:
+        return []
+    try:
+        r = subprocess.run([ff, "-hide_banner", "-list_devices", "true", "-f", "dshow", "-i", "dummy"], capture_output=True, text=True,
+                           timeout=15, creationflags=NO_WINDOW, encoding="utf-8", errors="replace")
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    return list(dict.fromkeys(re.findall(r'"([^"]+)"\s+\(video\)', r.stderr)))
+
+
 def mics(refresh=False):
     """Micros disponibles, lus une fois puis gardés en mémoire."""
     if refresh or _mics["list"] is None:
@@ -262,7 +275,7 @@ def find_mic(saved, names):
 
 
 def build_command(ff, enc, fps, cursor, x, y, w, h, path, mic=None, mic_gain=1.0, port=None, sys_gain=1.0, sys_rate=48000, dda=None,
-                  codec="h264", quality="normal", max_h=0, audio_kbps=160, loops=None):
+                  codec="h264", quality="normal", max_h=0, audio_kbps=160, loops=None, cam=None):
     """Ligne de commande ffmpeg : image de l'écran, micro (DirectShow) et son de l'ordinateur (flux local), mixés dans un seul MP4.
     dda = (output_idx, x, y) : capture par duplication du bureau sur cet écran ; None : capture GDI.
     loops = [(port, fréquence)] : une entrée par sortie son enregistrée (port/sys_rate : une seule, ancienne forme)."""
@@ -286,7 +299,12 @@ def build_command(ff, enc, fps, cursor, x, y, w, h, path, mic=None, mic_gain=1.0
         cmd += ["-f", "s16le", *queue_args(1024), "-ar", str(lrate), "-ac", "2", "-i", f"tcp://127.0.0.1:{lport}"]
         inputs.append((len(inputs), sys_gain))
     chain = video_filters(enc, bool(dda), scaled_size(w, h, max_h))
-    if dda:
+    if dda and dda[0] == "gfx":
+        # une seule fenêtre (comme la « capture de jeu » d'OBS) : Windows.Graphics.Capture, image sur la carte graphique
+        source = (f"gfxcapture=hwnd={dda[1]}:max_framerate={fps}:capture_cursor={1 if cursor else 0}"
+                  f":width=-2:height=-2")
+        parts = [",".join([source, *chain]) + "[v]"]
+    elif dda:
         idx, dx, dy = dda
         source = f"ddagrab=output_idx={idx}:framerate={fps}:draw_mouse={1 if cursor else 0}:offset_x={dx}:offset_y={dy}:video_size={w}x{h}"
         parts = [",".join([source, *chain]) + "[v]"]
@@ -294,6 +312,21 @@ def build_command(ff, enc, fps, cursor, x, y, w, h, path, mic=None, mic_gain=1.0
         cmd += ["-f", "gdigrab", *queue_args(64), "-framerate", str(fps), "-draw_mouse", "1" if cursor else "0",
                 "-offset_x", str(x), "-offset_y", str(y), "-video_size", f"{w}x{h}", "-i", "desktop"]
         parts = [f"[{len(inputs)}:v]" + (",".join(chain) or "null") + "[v]"]
+    if cam:
+        # caméra incrustée dans le film (et cachée de l'écran) : cam = (nom DirectShow, x, y, largeur, hauteur) en fractions
+        name, fx, fy, fw, fh = cam[:5]
+        flip = "hflip," if len(cam) > 5 and cam[5] else ""
+        ci = len(inputs) + (0 if dda else 1)
+        cmd += ["-f", "dshow", *queue_args(64), "-rtbufsize", "256M", "-i", f"video={name}"]
+        cw, ch = max(16, round(w * fw) // 2 * 2), max(16, round(h * fh) // 2 * 2)
+        size = scaled_size(w, h, max_h)
+        scr = (source + ",hwdownload") if dda else f"[{len(inputs)}:v]null"
+        tail = f",scale={size[0]}:{size[1]}:flags=fast_bilinear" if size else ""
+        sep = ","
+        parts = [f"{scr}{sep}format=bgra[scr]",
+                 f"[{ci}:v]setpts=PTS-STARTPTS,{flip}scale={cw}:{ch}:force_original_aspect_ratio=increase,crop={cw}:{ch},"
+                 f"pad={cw + 6}:{ch + 6}:3:3:white,format=bgra[cam]",
+                 f"[scr][cam]overlay=x={round(w * fx)}:y={round(h * fy)}:eof_action=repeat:repeatlast=1{tail}[v]"]
     graphs = [";".join(parts)]                           # l'image seule dans son graphe : elle démarre sans attendre le son
     maps = ["-map", "[v]"]
     if inputs:
@@ -309,7 +342,10 @@ def build_command(ff, enc, fps, cursor, x, y, w, h, path, mic=None, mic_gain=1.0
     # MP4 fragmenté, une image clé toutes les 2 s : lisible même si l'enregistrement est interrompu brutalement. En-tête écrit
     # avec le premier fragment (delay_moov) et non vide d'avance : il peut alors dire que l'image commence à 0 malgré le décalage
     # des images B de l'encodeur, sinon l'image partait 83 ms après le son.
-    return cmd + [a for g in graphs for a in ("-filter_complex", g)] + [*maps, *video_codec_args(enc, bool(dda), codec, quality), "-g", str(fps * 2),
+    vca = video_codec_args(enc, bool(dda), codec, quality)
+    if cam and "-pix_fmt" not in vca:
+        vca += ["-pix_fmt", "yuv420p"]                   # image revenue sur le processeur pour l'incrustation
+    return cmd + [a for g in graphs for a in ("-filter_complex", g)] + [*maps, *vca, "-g", str(fps * 2),
                   "-movflags", "+frag_keyframe+delay_moov+default_base_moof", "-flush_packets", "1", path]
 
 
@@ -508,6 +544,8 @@ class Recorder(QObject):
         self.active = False
         self._thread = None
         self.loop = None
+        self.cam = None                 # caméra incrustée par ffmpeg : (nom, x, y, l, h) en fractions de l'image
+        self.window = None              # fenêtre seule (hwnd), sinon l'écran ou une zone
         self.segments = None            # replay : dossier où ffmpeg écrit en boucle des morceaux de 2 s (sinon un MP4)
         self.segment_count = 0
         self.loops = []
@@ -546,12 +584,13 @@ class Recorder(QObject):
                     self.loops.append(loop)
         self.loop = self.loops[0] if self.loops else None
         self.audio = " + ".join(t for t, on in (("micro", bool(mic)), ("son", bool(self.loops))) if on)
-        dda = dda_target(x, y, w, h) if detect_dda(enc) else None
+        dda = ("gfx", self.window) if self.window else dda_target(x, y, w, h) if detect_dda(enc) else None
         cmd = build_command(ff, enc, self.cfg["fps"], self.cfg["cursor"], x, y, w, h, path, mic=mic, mic_gain=self.cfg["rec_mic_gain"],
                             loops=[(lp.port, lp.rate) for lp in self.loops], dda=dda, codec=self.cfg["rec_codec"],
-                            quality=self.cfg["rec_quality"], max_h=self.cfg["rec_height"], audio_kbps=self.cfg["rec_audio_kbps"])
+                            quality=self.cfg["rec_quality"], max_h=self.cfg["rec_height"], audio_kbps=self.cfg["rec_audio_kbps"],
+                            cam=None if self.segments else self.cam)
         log(f"enregistrement : {w}x{h} en ({x},{y}), {self.cfg['fps']} i/s, {enc}, "
-            f"capture {'ddagrab écran ' + str(dda[0]) if dda else 'gdigrab'}, {self.cfg['rec_codec']} {self.cfg['rec_quality']} "
+            f"capture {'fenêtre (gfxcapture)' if dda and dda[0] == 'gfx' else 'ddagrab écran ' + str(dda[0]) if dda else 'gdigrab'}, {self.cfg['rec_codec']} {self.cfg['rec_quality']} "
             f"{self.cfg['rec_height'] or 'origine'}, audio : {self.audio or 'aucun'}")
         if self.segments:
             # replay : morceaux MPEG-TS de 2 s (une image clé toutes les 2 s), réécrits en boucle, rien ne grossit

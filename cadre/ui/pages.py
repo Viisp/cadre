@@ -300,7 +300,7 @@ class RecordPage(QWidget):
     refresh_mics = Signal()
     camera_toggled = Signal(bool)
     replay_toggled = Signal(bool)
-    TARGETS = [("screen", "Un écran"), ("all", "Tous les écrans"), ("zone", "Une zone")]
+    TARGETS = [("screen", "Un écran"), ("all", "Tous les écrans"), ("window", "Une fenêtre"), ("zone", "Une zone")]
     RATIOS = [("free", "Libre"), ("16:9", "16:9"), ("9:16", "9:16"), ("4:3", "4:3"), ("1:1", "1:1")]
 
     def __init__(self, cfg):
@@ -326,6 +326,13 @@ class RecordPage(QWidget):
         self.screen_sel.currentIndexChanged.connect(lambda _: self.cfg.set("rec_screen", max(0, self.screen_sel.currentIndex())))
         self.screen_card.add_row(Row("Écran", "Celui qui sera filmé en entier", self.screen_sel, icon="video"))
         self.lay.addWidget(self.screen_card)
+
+        self.window_card = Card()
+        self.window_sel = Select([], None, 330)
+        self.window_sel.currentIndexChanged.connect(self._window_chosen)
+        self.window_card.add_row(Row("Fenêtre", "Seulement elle est filmée, même si tu vas sur le bureau (comme la capture "
+                                     "de jeu d'OBS)", self.window_sel, icon="video"))
+        self.lay.addWidget(self.window_card)
 
         self.zone_card = Card()
         self.ratio = Segmented(self.RATIOS, cfg["rec_ratio"])
@@ -372,8 +379,11 @@ class RecordPage(QWidget):
         c_cam.add_row(Row("Caméra", "Ta webcam, si tu veux te filmer en plus de l'écran", self.cam_sel, icon="video"))
         self.cam_toggle = Toggle(False)
         self.cam_toggle.toggled.connect(self.camera_toggled.emit)
-        c_cam.add_row(Row("Afficher la caméra", "Une petite fenêtre filmée avec l'écran. Glisse-la où tu veux, "
-                          "molette ou coin en bas à droite pour la taille, clic droit pour le miroir", self.cam_toggle))
+        c_cam.add_row(Row("Afficher la caméra", "Glisse-la où tu veux, molette pour la taille, clic droit : miroir",
+                          self.cam_toggle))
+        in_film = Toggle(cfg["cam_in_film"])
+        in_film.toggled.connect(lambda v: self.cfg.set("cam_in_film", v))
+        c_cam.add_row(Row("Cachée pendant le film", "Dans la vidéo à la même place, mais plus sur ton écran", in_film))
         self.lay.addWidget(c_cam)
         self.lay.addSpacing(4)
         c3 = Card()
@@ -391,6 +401,7 @@ class RecordPage(QWidget):
     def showEvent(self, e):
         super().showEvent(e)
         self.reload_screens()
+        self.reload_windows()
         self.reload_cameras()
         self.refresh_mics.emit()
 
@@ -437,6 +448,38 @@ class RecordPage(QWidget):
         self.mic_sel.set_data(saved)
         self.mic_sel.blockSignals(False)
 
+    def reload_windows(self):
+        from ..screens import app_windows
+        try:
+            wins = app_windows()
+        except Exception:
+            wins = []
+        exe, title = self.cfg["rec_window_exe"], self.cfg["rec_window_title"]
+        self.window_sel.blockSignals(True)
+        self.window_sel.clear()
+        seen = set()
+        for _, t, e in wins:
+            key = e or t
+            if key in seen:
+                continue
+            seen.add(key)
+            self.window_sel.addItem(f"{t}  ·  {e}" if e else t, (e, t))
+        if exe and exe not in seen:
+            self.window_sel.addItem(f"{title or exe} (fermée)", (exe, title))
+        idx = next((i for i in range(self.window_sel.count()) if (self.window_sel.itemData(i) or ("", ""))[0] == exe), -1)
+        if idx >= 0:
+            self.window_sel.setCurrentIndex(idx)
+        elif self.window_sel.count():
+            self.window_sel.setCurrentIndex(0)
+            self._window_chosen(0)
+        self.window_sel.blockSignals(False)
+
+    def _window_chosen(self, _):
+        data = self.window_sel.currentData()
+        if data:
+            self.cfg.set("rec_window_exe", data[0])
+            self.cfg.set("rec_window_title", data[1])
+
     def reload_screens(self):
         """Les écrans peuvent changer (branchement) : la liste est relue à chaque affichage."""
         from ..screens import screen_list
@@ -454,6 +497,7 @@ class RecordPage(QWidget):
     def _sync(self):
         self.screen_card.setVisible(self.cfg["rec_target"] == "screen")
         self.zone_card.setVisible(self.cfg["rec_target"] == "zone")
+        self.window_card.setVisible(self.cfg["rec_target"] == "window")
 
 
 class SettingsPage(QWidget):

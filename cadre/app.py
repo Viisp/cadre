@@ -167,6 +167,7 @@ def run():
         if state["rec_restore"]:
             win.hide()                                   # la fenêtre de Cadre ne doit pas être filmée
         target = cfg["rec_target"]
+        recorder.window = None
         log(f"enregistrement demandé : {target}")
         if target == "zone":
             QTimer.singleShot(150, pick_zone)
@@ -182,6 +183,22 @@ def run():
         ov.present()
 
     def start_fullscreen(target):
+        recorder.window = None
+        if target == "window":
+            from .screens import find_window, window_rect
+            hwnd, title = find_window(cfg["rec_window_exe"], cfg["rec_window_title"])
+            if not hwnd:
+                tray.showMessage("Fenêtre introuvable", f"« {cfg['rec_window_title'] or cfg['rec_window_exe']} » n'est pas "
+                                 "ouverte. Lance-la, ou choisis une autre source.", QSystemTrayIcon.Warning, 5000)
+                if state["rec_restore"]:
+                    state["rec_restore"] = False
+                    show_window()
+                return
+            scale = max(s for _, _, s in screen_list())
+            recorder.window = hwnd
+            log(f"fenêtre filmée : {title} ({cfg['rec_window_exe']})")
+            start_recording(window_rect(hwnd, scale), scale, frame=False)
+            return
         screens = screen_list()
         if target == "all":
             rect = QRect()
@@ -203,12 +220,28 @@ def run():
 
     def begin_film(rect, scale, frame):
         x, y, w, h = (round(rect.x() * scale), round(rect.y() * scale), round(rect.width() * scale), round(rect.height() * scale))
+        recorder.cam = None
+        cam = state.get("camera")
+        if cam is not None and cam.isVisible() and cfg["cam_in_film"]:
+            g = cam.geometry().intersected(rect)
+            if not g.isEmpty():
+                desc = cam.device_name()
+                names = state.get("dshow_cams") or []
+                name = desc if desc in names or not names else next((n for n in names if desc.lower() in n.lower()), names[0])
+                recorder.cam = (name, (g.x() - rect.x()) / rect.width(), (g.y() - rect.y()) / rect.height(),
+                                g.width() / rect.width(), g.height() / rect.height(), cfg["cam_mirror"])
+                state["cam_frac"] = list(recorder.cam[1:5])
+                cam.pause()                              # la webcam passe à ffmpeg, la fenêtre quitte l'écran
+                state["cam_paused"] = True
+                log(f"caméra dans le film : {name}")
         if replay.active:                                # un seul ffmpeg sur le micro : le replay reprend après le film
             replay.rec.stop()
         path = new_path(cfg["folder"], ".mp4")
         try:
             recorder.start(x, y, w, h, str(path))
         except (RuntimeError, OSError) as e:
+            if state.pop("cam_paused", False) and state.get("camera") is not None:
+                state["camera"].resume()
             tray.showMessage("Enregistrement impossible", str(e), QSystemTrayIcon.Warning, 5000)
             if state["rec_restore"]:
                 state["rec_restore"] = False
@@ -263,6 +296,8 @@ def run():
 
     def close_rec_ui():
         close_live()
+        if state.pop("cam_paused", False) and state.get("camera") is not None:
+            QTimer.singleShot(400, state["camera"].resume)
         if rec_ui["frame"] is not None:
             rec_ui["frame"].hide()
             rec_ui["frame"].deleteLater()
@@ -331,6 +366,8 @@ def run():
         if on and cam is None:
             from .ui.camera import CameraWindow
             cam = state["camera"] = CameraWindow(cfg)
+            from .recorder import list_cameras
+            threading.Thread(target=lambda: state.__setitem__("dshow_cams", list_cameras()), daemon=True).start()
             cam.closed.connect(lambda: set_camera(False))
             cam.show()
         elif not on and cam is not None:
@@ -345,12 +382,13 @@ def run():
     def note_camera(path):
         """Place de la caméra dans le film (fractions de l'image) : le Montage s'en sert pour « Caméra + jeu »."""
         cam, region = state.get("camera"), rec_ui.get("region")
-        if cam is None or region is None or not cam.isVisible():
+        fr = state.pop("cam_frac", None)
+        if fr is None and (cam is None or region is None or not cam.isVisible()):
             return
-        g = cam.geometry().intersected(region)
-        if g.isEmpty():
+        g = cam.geometry().intersected(region) if fr is None else None
+        if g is not None and g.isEmpty():
             return
-        fr = [(g.x() - region.x()) / region.width(), (g.y() - region.y()) / region.height(),
+        fr = fr or [(g.x() - region.x()) / region.width(), (g.y() - region.y()) / region.height(),
               g.width() / region.width(), g.height() / region.height()]
         try:
             Path(path).with_suffix(".camera.json").write_text(json.dumps({"cam": fr}), encoding="utf-8")

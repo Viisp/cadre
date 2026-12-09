@@ -75,6 +75,27 @@ class CameraWindow(QWidget):
         self.camera.start()
         log(f"caméra : {dev.description()}")
 
+    def device_name(self):
+        try:
+            return self.camera.cameraDevice().description()
+        except AttributeError:
+            return ""
+
+    def pause(self):
+        """Pendant un film : ffmpeg prend la caméra (une webcam ne s'ouvre qu'une fois), la fenêtre disparaît de l'écran."""
+        self.hide()
+        try:
+            self.camera.stop()
+        except AttributeError:
+            pass
+
+    def resume(self):
+        try:
+            self.camera.start()
+        except AttributeError:
+            pass
+        self.show()
+
     def _fail(self, msg):
         self.error = msg or "Caméra indisponible"
         log(f"caméra : {self.error}")

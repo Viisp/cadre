@@ -28,6 +28,8 @@ DEFAULTS = {
     "rec_hotkey_label": "Maj + Insert",
     "rec_target": "zone",       # screen | all | zone
     "rec_screen": 0,
+    "rec_window_exe": "",       # « Une fenêtre » : programme choisi (ex. RobRun.exe), retrouvé à chaque film
+    "rec_window_title": "",
     "rec_ratio": "free",        # free | 16:9 | 9:16 | 4:3 | 1:1
     "rec_mic": "",              # nom du micro (DirectShow), vide = aucun
     "rec_system": False,        # son de l'ordinateur : désactivé par défaut (la capture loopback peut perturber certaines cartes audio virtuelles)
@@ -51,7 +53,8 @@ DEFAULTS = {
     "folds": {},                # sections des réglages ouvertes / fermées
     "cam_device": "",           # caméra (webcam) affichée à l'écran, vide = la première trouvée
     "cam_geom": [],             # place et taille de la fenêtre caméra [x, y, l, h]
-    "cam_mirror": True,         # caméra en miroir (comme dans une glace)
+    "cam_mirror": True,
+    "cam_in_film": True,        # pendant un film : caméra incrustée par ffmpeg et cachée de l'écran         # caméra en miroir (comme dans une glace)
     "tray_hint_shown": False,
     "auto_update": False,       # mise à jour de Cadre : False = demander « Mettre à jour ? », True = toute seule
 }
