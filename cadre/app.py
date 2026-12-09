@@ -7,7 +7,7 @@ import time
 import traceback
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QRect, QTimer, Signal
+from PySide6.QtCore import QFile, QObject, QRect, QTimer, Signal
 from PySide6.QtGui import QAction, QFont, QGuiApplication, QIcon, QImage
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QSystemTrayIcon
@@ -252,12 +252,13 @@ def run():
             rec_ui["frame"] = RecordFrame(rect)
             rec_ui["frame"].show()
             exclude_from_capture(rec_ui["frame"])
-        bar = RecordBar(recorder.elapsed, cfg["rec_hint"])
+        bar = RecordBar(recorder.elapsed, cfg["rec_hint"], cfg["rec_mic"])
         bar.set_info(recorder.audio)
         if recorder.notice:
             tray.showMessage("Enregistrement", recorder.notice, QSystemTrayIcon.Warning, 5000)
             recorder.notice = ""
         bar.stop_requested.connect(stop_recording)
+        bar.discard_requested.connect(discard_recording)
         bar.annotate_requested.connect(toggle_annotation)
         rec_ui["region"] = rect
         bar.place(rect)                                  # en haut de l'écran : elle démarre rangée, seul le témoin s'affiche
@@ -294,6 +295,11 @@ def run():
             if rec_ui["bar"]:
                 rec_ui["bar"].set_finishing()
             recorder.stop()
+
+    def discard_recording():
+        """Bouton corbeille de la barre : arrête et jette la vidéo (dans la corbeille Windows, donc récupérable)."""
+        state["discard"] = True
+        stop_recording()
 
     def close_rec_ui():
         close_live()
@@ -410,6 +416,14 @@ def run():
         ed.activateWindow()
 
     def on_rec_stopped(path, seconds):
+        if state.pop("discard", False):
+            close_rec_ui()
+            QTimer.singleShot(1500, start_replay)
+            QFile.moveToTrash(str(path))
+            notify("Enregistrement supprimé", "Il est dans la corbeille")
+            if win.isVisible():
+                win.history.refresh()
+            return
         note_camera(path)
         close_rec_ui()
         QTimer.singleShot(1500, start_replay)
@@ -420,6 +434,7 @@ def run():
             QTimer.singleShot(200, lambda: open_montage(path))
 
     def on_rec_failed(message):
+        state.pop("discard", None)
         close_rec_ui()
         QTimer.singleShot(1500, start_replay)
         tray.showMessage("L'enregistrement a échoué", message, QSystemTrayIcon.Warning, 6000)

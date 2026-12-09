@@ -475,7 +475,7 @@ def make_folds(lay, cfg, keep_open=()):
         apply(state.get(name, name in keep_open))
 
 
-def make_tabs(lay, cfg, page_key):
+def make_tabs(lay, cfg, page_key, side=False):
     """Onglets en haut de la page : chaque titre (QLabel « h2 ») devient un onglet, une seule partie visible à la
     fois (comme les réglages d'OBS ou de Discord). Le dernier onglet ouvert est gardé (clé tabs)."""
     from PySide6.QtWidgets import QVBoxLayout as _V
@@ -510,6 +510,8 @@ def make_tabs(lay, cfg, page_key):
     names = list(boxes)
     state = dict(cfg["tabs"] or {})
     current = state.get(page_key) if state.get(page_key) in boxes else names[0]
+    if side and _side_menu(lay, cfg, page_key, boxes, current):
+        return
     tabs = Segmented([(n, n) for n in names], current)
 
     def show(name):
@@ -531,3 +533,71 @@ def make_tabs(lay, cfg, page_key):
     lay.insertWidget(first, holder)
     for n, b in boxes.items():
         b.setVisible(n == current)
+
+
+def _side_menu(lay, cfg, page_key, boxes, current):
+    """Variante des onglets pour les Réglages : menu des parties à gauche (fixe), la partie choisie à droite, lignes
+    sans carte autour, séparées par des filets."""
+    from PySide6.QtWidgets import QButtonGroup, QScrollArea, QVBoxLayout as _V
+    scroll = lay.parentWidget()
+    while scroll is not None and not isinstance(scroll, QScrollArea):
+        scroll = scroll.parentWidget()
+    outer = scroll.parentWidget().layout() if scroll is not None and scroll.parentWidget() else None
+    if outer is None or outer.indexOf(scroll) < 0:
+        return False
+    idx = outer.indexOf(scroll)
+    outer.removeWidget(scroll)
+    holder = QWidget()
+    hl = QHBoxLayout(holder)
+    hl.setContentsMargins(0, 0, 0, 0)
+    hl.setSpacing(0)
+    menu = QWidget()
+    menu.setObjectName("submenu")
+    menu.setFixedWidth(168)
+    menu.setStyleSheet(
+        f"QPushButton {{ background: transparent; color: {C.t2}; border: none; border-radius: 4px; text-align: left;"
+        f" padding: 0 10px; min-height: 32px; max-height: 32px; font-size: 13px; }}"
+        f"QPushButton:hover {{ color: {C.t1}; }}"
+        f"QPushButton:checked {{ background: {C.raised}; color: {C.t1}; }}")
+    ml = _V(menu)
+    om = outer.contentsMargins()                     # aligné sur le contenu, que la page ait ses marges dehors ou dedans
+    ml.setContentsMargins(max(0, 16 - om.left()), lay.contentsMargins().top(), 16, 0)
+    ml.setSpacing(2)
+    group = QButtonGroup(menu)
+    group.setExclusive(True)
+    buttons = {}
+
+    def show(name):
+        for n, b in boxes.items():
+            b.setVisible(n == name)
+        buttons[name].setChecked(True)
+        scroll.verticalScrollBar().setValue(0)
+        st = dict(cfg["tabs"] or {})
+        st[page_key] = name
+        cfg.set("tabs", st)
+
+    for n in boxes:
+        b = QPushButton(n)
+        b.setCheckable(True)
+        b.setCursor(Qt.PointingHandCursor)
+        b.clicked.connect(lambda _=False, n=n: show(n))
+        group.addButton(b)
+        ml.addWidget(b)
+        buttons[n] = b
+    ml.addStretch()
+    line = QFrame()
+    line.setFixedWidth(1)
+    line.setStyleSheet(f"background: {C.line};")
+    hl.addWidget(menu)
+    hl.addWidget(line)
+    hl.addSpacing(24)
+    hl.addWidget(scroll, 1)
+    outer.insertWidget(idx, holder, 1)
+    for n, box in boxes.items():
+        box.tab_name = n
+        box.reveal_tab = lambda n=n: show(n)
+        for card in box.findChildren(QFrame, "card"):
+            card.setStyleSheet("QFrame#card { background: transparent; border: none; }")
+        box.setVisible(n == current)
+    buttons[current].setChecked(True)
+    return True

@@ -7,9 +7,11 @@ from ctypes import wintypes
 
 from PySide6.QtCore import QEasingCurve, QParallelAnimationGroup, QPoint, QPointF, QPropertyAnimation, QRect, QTimer, Qt, Signal
 from PySide6.QtGui import QColor, QCursor, QGuiApplication, QPainter, QPen
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QWidget
 
+from . import icons
 from .theme import C
+from .wave import MicLevel, Wave
 from .widgets import button
 
 _user32 = ctypes.windll.user32
@@ -99,12 +101,13 @@ class RecordHint(QWidget):
 
 class RecordBar(QFrame):
     stop_requested = Signal()
+    discard_requested = Signal()
     annotate_requested = Signal()
 
     LEAVE_DELAY = 400          # ms après que la souris l'a quittée
     REVEAL_BAND = 6            # px en haut de l'écran qui font revenir la barre
 
-    def __init__(self, elapsed, hint="dot"):
+    def __init__(self, elapsed, hint="dot", mic=""):
         super().__init__(None, Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool | Qt.WindowDoesNotAcceptFocus)
         self.setObjectName("bar")
         self.setAttribute(Qt.WA_ShowWithoutActivating)
@@ -123,23 +126,41 @@ class RecordBar(QFrame):
         self.watch.setInterval(30)
         self.watch.timeout.connect(self._watch_mouse)
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(14, 6, 6, 6)
+        lay.setContentsMargins(12, 6, 6, 6)
         lay.setSpacing(10)
         self.dot = QLabel("●")
-        self.dot.setStyleSheet(f"color: {C.accent}; font-size: 14px;")
+        self.dot.setStyleSheet(f"color: {C.accent}; font-size: 12px;")
+        self.mic = MicLevel(mic)
+        self.wave = Wave(self.mic.read)
         self.time = QLabel("00:00")
-        self.time.setObjectName("mono")
-        self.time.setMinimumWidth(48)
+        self.time.setStyleSheet(f"color: {C.t1}; font-family: Consolas, 'Cascadia Mono'; font-size: 18px; font-weight: 700;")
+        self.time.setMinimumWidth(62)
         self.info = QLabel("")
         self.info.setObjectName("faint")
         self.annot = button("Annoter", "secondary", compact=True, icon="pen")
         self.annot.setToolTip("Dessiner et zoomer")
         self.annot.setFocusPolicy(Qt.NoFocus)
         self.annot.clicked.connect(self.annotate_requested.emit)
-        self.stop = button("Arrêter", "primary", compact=True, icon="stop")
+        self.stop = QPushButton()
+        self.stop.setToolTip("Arrêter et garder la vidéo")
+        self.stop.setIcon(icons.icon("stop", C.on_accent))
+        self.stop.setStyleSheet(f"QPushButton {{ background: {C.accent}; border: 1px solid {C.accent}; border-radius: 5px;"
+                                f" min-width: 34px; max-width: 34px; min-height: 34px; max-height: 34px; padding: 0; }}"
+                                f"QPushButton:hover {{ background: #ff6a45; }} QPushButton:disabled {{ background: {C.raised};"
+                                f" border-color: {C.line2}; }}")
         self.stop.setFocusPolicy(Qt.NoFocus)
+        self.stop.setCursor(Qt.PointingHandCursor)
         self.stop.clicked.connect(self.stop_requested.emit)
-        for w in (self.dot, self.time, self.info, self.annot, self.stop):
+        self.trash = QPushButton()
+        self.trash.setToolTip("Arrêter et jeter la vidéo (elle va dans la corbeille)")
+        self.trash.setIcon(icons.icon("trash", C.t2))
+        self.trash.setStyleSheet(f"QPushButton {{ background: #0a0a0a; border: 1px solid {C.line2}; border-radius: 5px;"
+                                 f" min-width: 34px; max-width: 34px; min-height: 34px; max-height: 34px; padding: 0; }}"
+                                 f"QPushButton:hover {{ background: {C.raised}; }}")
+        self.trash.setFocusPolicy(Qt.NoFocus)
+        self.trash.setCursor(Qt.PointingHandCursor)
+        self.trash.clicked.connect(self.discard_requested.emit)
+        for w in (self.dot, self.wave, self.time, self.info, self.annot, self.trash, self.stop):
             lay.addWidget(w)
         self.timer = QTimer(self)
         self.timer.setInterval(250)
@@ -174,6 +195,9 @@ class RecordBar(QFrame):
         self.dot.setVisible(True)
         self.time.setText("Fin…")
         self.stop.setEnabled(False)
+        self.trash.setEnabled(False)
+        self.wave.stop()
+        self.mic.close()
         self.reveal()
 
     def place(self, region):
@@ -270,6 +294,8 @@ class RecordBar(QFrame):
         """Fin de l'enregistrement : la barre et son témoin disparaissent ensemble."""
         self.auto_hide = False
         self.watch.stop()
+        self.wave.stop()
+        self.mic.close()
         if self._anim:
             self._anim.stop()
         if self.hint:

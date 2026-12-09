@@ -660,7 +660,7 @@ class SettingsPage(QWidget):
                           f"Activé : s'installe tout seul. Désactivé : Cadre demande d'abord. Version {VERSION}", upd))
         self.lay.addWidget(card3)
         self.lay.addStretch()
-        make_tabs(self.lay, cfg, "settings")
+        make_tabs(self.lay, cfg, "settings", side=True)
 
     def set_encoder(self, name):
         texts = {"h264_nvenc": "Carte graphique NVIDIA : encodage rapide, sans charge sur le processeur",
