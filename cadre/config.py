@@ -56,7 +56,7 @@ DEFAULTS = {
     "cam_device": "",           # caméra (webcam) affichée à l'écran, vide = la première trouvée
     "cam_geom": [],             # place et taille de la fenêtre caméra [x, y, l, h]
     "cam_mirror": True,
-    "rec_preview": True,        # pendant l'enregistrement : aperçu (image, chrono, micro) sur un autre écran que celui filmé
+    "rec_preview": True,        # pendant l'enregistrement : fenêtre d'aperçu (image, chrono, micro)
     "preview_geom": [],         # place et taille de la fenêtre d'aperçu [x, y, l, h]
     "tray_hint_shown": False,
     "auto_update": False,       # mise à jour de Cadre : False = demander « Mettre à jour ? », True = toute seule

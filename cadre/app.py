@@ -269,14 +269,12 @@ def run():
         if cfg["rec_preview"]:
             from .ui.preview import PreviewWindow
             pv = PreviewWindow((x, y, w, h), recorder.elapsed, lambda: bar.mic.level, cfg)
-            if pv.place(rect):
-                pv.stop_requested.connect(stop_recording)
-                pv.show()
-                exclude_from_capture(pv)
-                pv.start()
-                rec_ui["preview"] = pv
-            else:
-                pv.deleteLater()
+            pv.place(win.frameGeometry() if win.isVisible() else None)
+            pv.stop_requested.connect(stop_recording)
+            pv.show()
+            exclude_from_capture(pv)
+            pv.start()
+            rec_ui["preview"] = pv
         rec_act.setText("Arrêter l'enregistrement")
         tray.setToolTip("Cadre : enregistrement en cours")
 

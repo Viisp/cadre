@@ -638,7 +638,7 @@ class SettingsPage(QWidget):
         sounds.toggled.connect(lambda v: cfg.set("rec_sounds", v))
         preview = Toggle(cfg["rec_preview"])
         preview.toggled.connect(lambda v: cfg.set("rec_preview", v))
-        card4.add_row(Row("Aperçu sur l'autre écran", "Pendant l'enregistrement : l'image, le chrono et le micro. Jamais dans la vidéo",
+        card4.add_row(Row("Aperçu de l'enregistrement", "Pendant l'enregistrement : l'image, le chrono et le micro. Jamais dans la vidéo",
                           preview))
         montage = Toggle(cfg["rec_open_montage"])
         montage.toggled.connect(lambda v: cfg.set("rec_open_montage", v))

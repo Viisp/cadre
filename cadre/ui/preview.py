@@ -1,4 +1,4 @@
-"""Aperçu pendant l'enregistrement : une fenêtre posée sur un autre écran que celui filmé, qui montre ce qui est
+"""Aperçu pendant l'enregistrement : une fenêtre (à la place de celle de Cadre, puis là où on l'a déplacée) qui montre ce qui est
 enregistré (jeu, caméra, annotations) une dizaine de fois par seconde, avec le chrono, le micro et le bouton Arrêter.
 Elle n'apparaît jamais dans la vidéo (SetWindowDisplayAffinity), donc pas d'effet miroir.
 
@@ -160,23 +160,21 @@ class PreviewWindow(QWidget):
         self.time.setText(f"{t // 3600}:{t % 3600 // 60:02d}:{t % 60:02d}" if t >= 3600 else f"{t // 60:02d}:{t % 60:02d}")
         self.dot.setVisible(t % 2 == 0)
 
-    def place(self, region):
-        """Sur un écran qui ne touche pas la zone filmée : à la place notée la dernière fois si elle convient,
-        sinon centrée sur cet écran. Faux s'il n'y a pas d'autre écran."""
-        free = [s.availableGeometry() for s in QGuiApplication.screens() if not s.geometry().intersects(region)]
-        if not free:
-            return False
+    def place(self, anchor):
+        """À la place où Tom l'a laissée la dernière fois (si cet écran est toujours là), sinon sur la fenêtre de Cadre
+        (anchor), sinon au centre de l'écran principal."""
+        screens = [s.availableGeometry() for s in QGuiApplication.screens()]
         g = self.cfg["preview_geom"]
-        if len(g) == 4:
-            saved = QRect(*g)
-            if any(f.intersects(saved) for f in free) and not saved.intersects(region):
-                self.setGeometry(saved)
-                return True
-        f = free[0]
+        if len(g) == 4 and any(f.intersects(QRect(*g)) for f in screens):
+            self.setGeometry(QRect(*g))
+            return
+        if anchor is not None and not anchor.isEmpty():
+            self.setGeometry(anchor)
+            return
+        f = QGuiApplication.primaryScreen().availableGeometry()
         w = min(800, f.width() - 80)
         h = round(w * 9 / 16) + 60
         self.setGeometry(f.center().x() - w // 2, f.center().y() - h // 2, w, h)
-        return True
 
     def start(self):
         self.grabber.start()
