@@ -402,7 +402,7 @@ class RecordPage(QWidget):
         c_cam.add_row(Row("Caméra", "Ta webcam, si tu veux te filmer en plus de l'écran", self.cam_sel, icon="video"))
         self.cam_toggle = Toggle(False)
         self.cam_toggle.toggled.connect(self.camera_toggled.emit)
-        c_cam.add_row(Row("Afficher la caméra", "Glisse-la où tu veux, molette pour la taille, clic droit : miroir",
+        c_cam.add_row(Row("Afficher la caméra", "Place-la avant d'enregistrer. Pendant l'enregistrement elle quitte l'écran : elle est dans la vidéo et l'aperçu",
                           self.cam_toggle))
         self.lay.addWidget(c_cam)
         self.lay.addStretch()

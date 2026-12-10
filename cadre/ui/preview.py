@@ -131,7 +131,7 @@ class _Screen(QWidget):
 class PreviewWindow(QWidget):
     stop_requested = Signal()
 
-    def __init__(self, box, elapsed, mic_level, cfg):
+    def __init__(self, box, elapsed, mic_level, cfg, recorder=None):
         super().__init__(None, Qt.Window)
         self.setWindowTitle("Cadre · aperçu de l'enregistrement")
         self.cfg = cfg
@@ -160,8 +160,32 @@ class PreviewWindow(QWidget):
         self.timer.setInterval(250)
         self.timer.timeout.connect(self._tick)
         self.timer.start()
-        self.grabber = Grabber(*box)
-        self.grabber.frame.connect(self.screen_view.show_frame)
+        # avec la caméra, ffmpeg envoie lui-même l'image finale (caméra comprise) ; sinon l'écran est lu directement
+        self.recorder = recorder if recorder is not None and recorder.preview else None
+        self.grabber = None
+        if self.recorder:
+            self.screen_view.ratio = self.recorder.preview[0] / self.recorder.preview[1]
+            self.pull = QTimer(self)
+            self.pull.setInterval(1000 // FPS)
+            self.pull.timeout.connect(self._pull)
+        else:
+            self.grabber = Grabber(*box)
+            self.grabber.frame.connect(self.screen_view.show_frame)
+
+    def _pull(self):
+        data = self.recorder.preview_frame
+        if data is not None and data is not getattr(self, "_last", None):
+            self._last = data
+            pw, ph = self.recorder.preview
+            self.screen_view.show_frame(QImage(data, pw, ph, pw * 4, QImage.Format_RGB32).copy())
+
+    def _halt(self):
+        if self.grabber:
+            self.grabber.stop()
+        else:
+            self.pull.stop()
+        self.timer.stop()
+        self.wave.stop()
 
     def _tick(self):
         t = int(self._elapsed())
@@ -185,21 +209,20 @@ class PreviewWindow(QWidget):
         self.setGeometry(f.center().x() - w // 2, f.center().y() - h // 2, w, h)
 
     def start(self):
-        self.grabber.start()
+        if self.grabber:
+            self.grabber.start()
+        else:
+            self.pull.start()
 
     def dispose(self):
-        self.grabber.stop()
-        self.timer.stop()
-        self.wave.stop()
+        self._halt()
         g = self.geometry()
         self.cfg.set("preview_geom", [g.x(), g.y(), g.width(), g.height()])
         self.hide()
         self.deleteLater()
 
     def closeEvent(self, e):                     # la croix : l'aperçu disparaît, l'enregistrement continue
-        self.grabber.stop()
-        self.timer.stop()
-        self.wave.stop()
+        self._halt()
         g = self.geometry()
         self.cfg.set("preview_geom", [g.x(), g.y(), g.width(), g.height()])
         super().closeEvent(e)

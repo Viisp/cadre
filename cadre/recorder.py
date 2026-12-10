@@ -275,7 +275,7 @@ def find_mic(saved, names):
 
 
 def build_command(ff, enc, fps, cursor, x, y, w, h, path, mic=None, mic_gain=1.0, port=None, sys_gain=1.0, sys_rate=48000, dda=None,
-                  codec="h264", quality="normal", max_h=0, audio_kbps=160, loops=None, cam=None):
+                  codec="h264", quality="normal", max_h=0, audio_kbps=160, loops=None, cam=None, preview=None):
     """Ligne de commande ffmpeg : image de l'écran, micro (DirectShow) et son de l'ordinateur (flux local), mixés dans un seul MP4.
     dda = (output_idx, x, y) : capture par duplication du bureau sur cet écran ; None : capture GDI.
     loops = [(port, fréquence)] : une entrée par sortie son enregistrée (port/sys_rate : une seule, ancienne forme)."""
@@ -327,7 +327,10 @@ def build_command(ff, enc, fps, cursor, x, y, w, h, path, mic=None, mic_gain=1.0
         parts = [f"{scr}{sep}format=bgra[scr]",
                  f"[{ci}:v]{flip}scale={cw}:{ch}:force_original_aspect_ratio=increase,crop={cw}:{ch},"
                  f"pad={cw + 6}:{ch + 6}:3:3:white,format=bgra[cam]",
-                 f"[scr][cam]overlay=x={round(w * fx)}:y={round(h * fy)}:eof_action=repeat:repeatlast=1{tail}[v]"]
+                 f"[scr][cam]overlay=x={round(w * fx)}:y={round(h * fy)}:eof_action=repeat:repeatlast=1{tail}"
+                 + ("[v]" if not preview else
+                    # aperçu (comme OBS) : l'image finale, caméra comprise, 10 fois par seconde en petit, lue par Cadre
+                    f",split=2[v][p];[p]fps={PREVIEW_FPS},scale={preview[0]}:{preview[1]}:flags=fast_bilinear,format=bgra[pv]")]
     graphs = [";".join(parts)]                           # l'image seule dans son graphe : elle démarre sans attendre le son
     maps = ["-map", "[v]"]
     if inputs:
@@ -349,7 +352,17 @@ def build_command(ff, enc, fps, cursor, x, y, w, h, path, mic=None, mic_gain=1.0
     # MKV (au choix) : lisible lui aussi même après une coupure brutale. Toujours 5 arguments en fin (le replay les remplace).
     tail = (["-f", "matroska", "-flush_packets", "1", path] if str(path).lower().endswith(".mkv") else
             ["-movflags", "+frag_keyframe+delay_moov+default_base_moof", "-flush_packets", "1", path])
-    return cmd + [a for g in graphs for a in ("-filter_complex", g)] + [*maps, *vca, "-g", str(fps * 2), *tail]
+    extra = ["-map", "[pv]", "-c:v", "rawvideo", "-f", "rawvideo", "pipe:1"] if cam and preview else []
+    return cmd + [a for g in graphs for a in ("-filter_complex", g)] + [*maps, *vca, "-g", str(fps * 2), *tail, *extra]
+
+
+PREVIEW_FPS = 10
+
+
+def preview_size(w, h, max_h, width=640):
+    """Taille de l'image d'aperçu envoyée par ffmpeg (largeur fixe, hauteur paire)."""
+    size = scaled_size(w, h, max_h) or (w, h)
+    return width, max(2, round(width * size[1] / size[0]) // 2 * 2)
 
 
 def list_outputs():
@@ -548,6 +561,8 @@ class Recorder(QObject):
         self._thread = None
         self.loop = None
         self.cam = None                 # caméra incrustée par ffmpeg : (nom, x, y, l, h) en fractions de l'image
+        self.preview = None             # avec la caméra : (l, h) de l'image d'aperçu que ffmpeg envoie
+        self.preview_frame = None       # dernière image d'aperçu (octets BGRA)
         self.window = None              # fenêtre seule (hwnd), sinon l'écran ou une zone
         self.segments = None            # replay : dossier où ffmpeg écrit en boucle des morceaux de 2 s (sinon un MP4)
         self.segment_count = 0
@@ -561,6 +576,8 @@ class Recorder(QObject):
         if not ff:
             raise RuntimeError("ffmpeg est introuvable")
         w, h = even(w), even(h)
+        self.preview_frame = None
+        self.preview = preview_size(w, h, self.cfg["rec_height"]) if self.cam and not self.segments else None
         os.makedirs(os.path.dirname(path), exist_ok=True)
         enc = detect_encoder()
         saved = self.cfg["rec_mic"]
@@ -591,7 +608,7 @@ class Recorder(QObject):
         cmd = build_command(ff, enc, self.cfg["fps"], self.cfg["cursor"], x, y, w, h, path, mic=mic, mic_gain=self.cfg["rec_mic_gain"],
                             loops=[(lp.port, lp.rate) for lp in self.loops], dda=dda, codec=self.cfg["rec_codec"],
                             quality=self.cfg["rec_quality"], max_h=self.cfg["rec_height"], audio_kbps=self.cfg["rec_audio_kbps"],
-                            cam=None if self.segments else self.cam)
+                            cam=None if self.segments else self.cam, preview=self.preview)
         log(f"enregistrement : {w}x{h} en ({x},{y}), {self.cfg['fps']} i/s, {enc}, "
             f"capture {'fenêtre (gfxcapture)' if dda and dda[0] == 'gfx' else 'ddagrab écran ' + str(dda[0]) if dda else 'gdigrab'}, {self.cfg['rec_codec']} {self.cfg['rec_quality']} "
             f"{self.cfg['rec_height'] or 'origine'}, audio : {self.audio or 'aucun'}")
@@ -600,7 +617,10 @@ class Recorder(QObject):
             cmd = cmd[:-5] + ["-f", "segment", "-segment_time", "2", "-segment_wrap", str(self.segment_count),
                               "-segment_format", "mpegts", "-reset_timestamps", "1",
                               os.path.join(self.segments, "morceau%03d.ts")]
-        self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=NO_WINDOW)
+        self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=NO_WINDOW,
+                                     stdout=subprocess.PIPE if self.preview else subprocess.DEVNULL)
+        if self.preview:
+            threading.Thread(target=self._read_preview, args=(self.proc, self.preview), daemon=True).start()
         if not _bind_to_app(self.proc):
             log("ffmpeg n'a pas pu être lié à Cadre (objet tâche)")
         self.path, self.t0, self.active = path, None, True
@@ -622,6 +642,19 @@ class Recorder(QObject):
                 log(f"ffmpeg prêt en {self.t0 - self._launched:.2f} s")
             elif line.startswith(("[error]", "[fatal]", "[panic]")):
                 self._stderr.append(line.split("]", 1)[1].strip())
+
+    def _read_preview(self, proc, size):
+        """Lit sans arrêt les images d'aperçu (sinon ffmpeg attendrait et l'enregistrement en souffrirait), garde la dernière."""
+        n = size[0] * size[1] * 4
+        try:
+            while True:
+                data = proc.stdout.read(n)
+                if not data or len(data) < n:
+                    break
+                if proc is self.proc:
+                    self.preview_frame = data
+        except (OSError, ValueError):
+            pass
 
     def elapsed(self):
         return time.time() - self.t0 if self.active and self.t0 else 0.0

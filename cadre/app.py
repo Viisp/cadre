@@ -222,8 +222,9 @@ def run():
         x, y, w, h = (round(rect.x() * scale), round(rect.y() * scale), round(rect.width() * scale), round(rect.height() * scale))
         recorder.cam = None
         cam = state.get("camera")
-        # la caméra est une fenêtre filmée avec l'écran ; seule la source « une fenêtre » ne la voit pas : ffmpeg l'incruste
-        if cam is not None and cam.isVisible() and recorder.window is not None:
+        # comme OBS : la caméra quitte l'écran pendant l'enregistrement, ffmpeg l'incruste à sa place (calée sur le micro,
+        # même horloge DirectShow) et l'aperçu montre l'image finale
+        if cam is not None and cam.isVisible():
             g = cam.geometry().intersected(rect)
             if not g.isEmpty():
                 desc = cam.device_name()
@@ -268,7 +269,7 @@ def run():
         rec_ui["bar"] = bar
         if cfg["rec_preview"]:
             from .ui.preview import PreviewWindow
-            pv = PreviewWindow((x, y, w, h), recorder.elapsed, lambda: bar.mic.level, cfg)
+            pv = PreviewWindow((x, y, w, h), recorder.elapsed, lambda: bar.mic.level, cfg, recorder)
             pv.place(win.frameGeometry() if win.isVisible() else None)
             pv.stop_requested.connect(stop_recording)
             pv.show()
