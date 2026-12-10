@@ -625,7 +625,7 @@ class PreviewWindow(QWidget):
         self.canvas.aspect = box[2] / max(1, box[3])
         self.canvas.src_w = box[2]
         self.canvas.frac = self.canvas._clamp(self.canvas.frac)
-        if not (self.recording and self.recorder is not None and self.recorder.preview):
+        if not self.canvas.live:
             self._grab(box)
         self.canvas.update()
 
@@ -862,12 +862,12 @@ class PreviewWindow(QWidget):
         self.recorder = recorder
         self._elapsed = recorder.elapsed
         self.canvas.resizable = False
-        self.canvas.cam_img = QImage()
         if recorder.preview:
-            self._stop_grab()
-            self.canvas.live = True
-            recorder.preview_image.connect(self.canvas.set_frame)
+            # ffmpeg met ~0,5 à 1 s à ouvrir micro et webcam : en attendant sa première image, l'écran continue d'être lu
+            # ici (pas d'image figée), la caméra garde sa dernière image
+            recorder.preview_image.connect(self._live_frame)
         else:
+            self.canvas.cam_img = QImage()
             self.canvas.live = False
             self._grab(self.box)
         self.rec_btn.setText("Arrêter")
@@ -882,6 +882,13 @@ class PreviewWindow(QWidget):
         self.state.setText("Enregistrement")
         self.canvas.update()
 
+    def _live_frame(self, img):
+        if not self.canvas.live:
+            self._stop_grab()
+            self.canvas.live = True
+            self.canvas.cam_img = QImage()
+        self.canvas.set_frame(img)
+
     def set_finishing(self):
         self.state.setText("Fin de l'enregistrement…")
         self.rec_btn.setEnabled(False)
@@ -890,7 +897,7 @@ class PreviewWindow(QWidget):
     def leave_recording(self):
         if self.recorder is not None:
             try:
-                self.recorder.preview_image.disconnect(self.canvas.set_frame)
+                self.recorder.preview_image.disconnect(self._live_frame)
             except (RuntimeError, TypeError):
                 pass
         self.recorder = None
@@ -924,7 +931,7 @@ class PreviewWindow(QWidget):
         super().showEvent(e)
         self._build_mixer()
         self.timer.start()
-        if self.grabber is None and not (self.recording and self.recorder is not None and self.recorder.preview):
+        if self.grabber is None and not self.canvas.live:
             QTimer.singleShot(0, lambda: self._grab(self.box))
 
     def hideEvent(self, e):                      # cachée (F6) : elle ne lit plus rien, l'enregistrement continue
