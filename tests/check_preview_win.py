@@ -5,7 +5,8 @@
     .venv\\Scripts\\python.exe tests\\check_preview_win.py [dossier de sortie]
 """
 import json
-import os
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -88,12 +89,15 @@ if len(frames) > 2:
 else:
     report["aperçu_ips"] = 0
 report["ordres_ok"] = sum("ret:0" in line for line in log)
-report["ordres_refusés"] = [line for line in log if "Command reply" in line and "ret:0" not in line][:4]
+# chaque ordre va aux deux graphes (image et son) : celui qui n'a pas ce filtre répond ENOSYS, c'est normal
+report["ordres_refusés"] = len([line for line in log if "Command reply" in line and "ret:0" not in line])
 report["erreurs"] = [line for line in log if line.startswith(("[error]", "[fatal]"))][-5:]
 stats = [line for line in log if "frame=" in line or "drop=" in line or "dup=" in line][-2:]
 report["stats_ffmpeg"] = stats
 try:
-    pr = subprocess.run([ff.replace("ffmpeg.exe", "ffprobe.exe"), "-v", "error", "-select_streams", "v:0", "-count_frames",
+    probe = re.sub(r"ffmpeg(\.exe)?$", "ffprobe.exe", ff, flags=re.I)
+    probe = probe if Path(probe).exists() else shutil.which("ffprobe")
+    pr = subprocess.run([probe, "-v", "error", "-select_streams", "v:0", "-count_frames",
                          "-show_entries", "stream=nb_read_frames,avg_frame_rate:format=duration", "-of", "json", out],
                         capture_output=True, text=True, timeout=60)
     report["fichier"] = json.loads(pr.stdout)
