@@ -54,9 +54,15 @@ DEFAULTS = {
     "folds": {},
     "tabs": {},                 # onglet ouvert de chaque page de réglages                # sections des réglages ouvertes / fermées
     "cam_device": "",           # caméra (webcam) affichée à l'écran, vide = la première trouvée
-    "cam_geom": [],             # place et taille de la fenêtre caméra [x, y, l, h]
     "cam_mirror": True,
     "cam_on": False,
+    "cam_frac": [0.73, 0.69, 0.25],  # place de la caméra dans la vidéo [x, y, largeur] en fractions de l'image
+    "cam_square": False,        # caméra en carré (sinon dans son format, 16:9 en général)
+    "rec_output_gains": {},     # mélangeur : volume de chaque sortie son {nom ("" = par défaut): gain}
+    "rec_mutes": {},            # mélangeur : sources coupées {"@mic" ou nom de sortie: True}
+    "preview_hotkey_vk": 0x75,  # F6 : montrer / cacher l'aperçu
+    "preview_hotkey_mods": 0,
+    "preview_hotkey_label": "F6",
     "cam_delay": 0,             # décalage caméra / voix en ms (positif : caméra retardée), comme OBS            # caméra affichée : gardée d'un lancement à l'autre
     "rec_preview": True,        # pendant l'enregistrement : fenêtre d'aperçu (image, chrono, micro)
     "preview_geom": [],         # place et taille de la fenêtre d'aperçu [x, y, l, h]

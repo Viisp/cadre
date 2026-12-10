@@ -369,6 +369,7 @@ class RecordPage(QWidget):
     refresh_mics = Signal()
     camera_toggled = Signal(bool)
     replay_toggled = Signal(bool)
+    studio_requested = Signal()
     TARGETS = [("screen", "Écran"), ("window", "Fenêtre"), ("zone", "Zone")]     # « Tous les écrans » est dans la liste des écrans
     RATIOS = [("free", "Libre"), ("16:9", "16:9"), ("9:16", "9:16"), ("4:3", "4:3"), ("1:1", "1:1")]
 
@@ -411,8 +412,11 @@ class RecordPage(QWidget):
         self.cam_sel.currentIndexChanged.connect(lambda _: self.cfg.set("cam_device", self.cam_sel.currentData() or ""))
         self.cam_toggle = Toggle(False)
         self.cam_toggle.toggled.connect(self.camera_toggled.emit)
-        main.add_row(Row("Caméra", "Place-la avant d'enregistrer : elle sera dans la vidéo et l'aperçu",
-                         _pair(self.cam_sel, self.cam_toggle), icon="video"))
+        place = button("Placer", "secondary", compact=True)
+        place.setToolTip("Ouvre l'aperçu : glisse la caméra où tu la veux dans la vidéo")
+        place.clicked.connect(self.studio_requested.emit)
+        main.add_row(Row("Caméra", "Dans la vidéo, pas sur ton écran. Place-la dans l'aperçu",
+                         _pair(self.cam_sel, self.cam_toggle, place), icon="video"))
 
         self.replay_info = QLabel()
         self.replay_info.setObjectName("faint")
@@ -447,16 +451,10 @@ class RecordPage(QWidget):
         self.ratio = Segmented(self.RATIOS, cfg["rec_ratio"])
         self.ratio.changed.connect(lambda v: self.cfg.set("rec_ratio", v))
         adv.add_row(Row("Forme de la zone", "Pour « Zone » : libre, ou verrouillée", self.ratio))
-        self.mic_gain = Select([("50 %", 0.5), ("100 %", 1.0), ("150 %", 1.5), ("200 %", 2.0)], cfg["rec_mic_gain"], 110)
-        self.mic_gain.currentIndexChanged.connect(lambda _: self.cfg.set("rec_mic_gain", self.mic_gain.currentData()))
-        adv.add_row(Row("Volume du micro", "Monte-le si ta voix est trop faible", self.mic_gain))
         from ..recorder import list_outputs
         outputs = MultiSelect(list_outputs, cfg["rec_outputs"], "Sortie par défaut")
         outputs.changed.connect(lambda v: self.cfg.set("rec_outputs", v))
         adv.add_row(Row("Sorties son", "Une ou plusieurs (ex. Sonar Game + Chat + Media)", outputs))
-        self.sys_gain = Select([("50 %", 0.5), ("75 %", 0.75), ("100 %", 1.0)], cfg["rec_sys_gain"], 110)
-        self.sys_gain.currentIndexChanged.connect(lambda _: self.cfg.set("rec_sys_gain", self.sys_gain.currentData()))
-        adv.add_row(Row("Volume du son du PC", "Baisse-le pour que ta voix reste bien audible", self.sys_gain))
         self.replay_len = Select([("15 s", 15), ("30 s", 30), ("1 min", 60), ("2 min", 120)], cfg["replay_seconds"], 110)
         self.replay_len.currentIndexChanged.connect(self._replay_len)
         adv.add_row(Row("Durée du replay", "Ce que contient la vidéo du replay", self.replay_len))
@@ -470,7 +468,8 @@ class RecordPage(QWidget):
         adv.add_row(Row("Montrer le curseur", "La souris apparaît dans la vidéo", cursor))
         preview = Toggle(cfg["rec_preview"])
         preview.toggled.connect(lambda v: cfg.set("rec_preview", v))
-        adv.add_row(Row("Aperçu pendant l'enregistrement", "L'image, le chrono et le micro. Jamais dans la vidéo", preview))
+        adv.add_row(Row("Ouvrir l'aperçu en enregistrant", "L'image, la caméra et le son, comme OBS. Jamais dans la vidéo",
+                        preview))
         montage = Toggle(cfg["rec_open_montage"])
         montage.toggled.connect(lambda v: cfg.set("rec_open_montage", v))
         adv.add_row(Row("Montage après l'enregistrement", "Couper, sous-titres, version TikTok", montage))
@@ -625,6 +624,7 @@ class SettingsPage(QWidget):
     hotkey_changed = Signal(int, int)       # le gestionnaire renvoie le résultat via hotkey_result()
     rec_hotkey_changed = Signal(int, int)
     replay_hotkey_changed = Signal(int, int)
+    preview_hotkey_changed = Signal(int, int)
     autostart_changed = Signal(bool)
     folder_changed = Signal()
 
@@ -671,6 +671,17 @@ class SettingsPage(QWidget):
         self.replay_hk_row = Row("Raccourci du replay", "Garde les dernières secondes de l'enregistrement en cours",
                                  holder3, icon="record")
         card.add_row(self.replay_hk_row)
+        holder4 = QWidget()
+        h4 = QHBoxLayout(holder4)
+        h4.setContentsMargins(0, 0, 0, 0)
+        h4.setSpacing(10)
+        self.preview_keycap = KeyCap(cfg["preview_hotkey_label"])
+        self.preview_hk_btn = HotkeyButton()
+        self.preview_hk_btn.chosen.connect(self.preview_hotkey_changed.emit)
+        h4.addWidget(self.preview_keycap)
+        h4.addWidget(self.preview_hk_btn)
+        self.preview_hk_row = Row("Raccourci de l'aperçu", "Cache ou montre l'aperçu, même en jeu", holder4, icon="video")
+        card.add_row(self.preview_hk_row)
         self.lay.addWidget(card)
         self.lay.addSpacing(8)
 
@@ -721,6 +732,13 @@ class SettingsPage(QWidget):
             self.rec_hk_row.desc.setText("Démarre puis arrête l'enregistrement de l'écran")
         else:
             self.rec_hk_row.desc.setText(f"{why or text + ' est déjà utilisé'}. L'ancien raccourci est conservé.")
+
+    def preview_hotkey_result(self, ok, text, why=""):
+        if ok:
+            self.preview_keycap.setText(text)
+            self.preview_hk_row.desc.setText("Cache ou montre l'aperçu, même en jeu")
+        else:
+            self.preview_hk_row.desc.setText(f"{why or text + ' est déjà utilisé'}. L'ancien raccourci est conservé.")
 
     def replay_hotkey_result(self, ok, text, why=""):
         if ok:

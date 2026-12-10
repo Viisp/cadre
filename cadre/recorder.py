@@ -10,6 +10,7 @@ import threading
 import time
 
 from PySide6.QtCore import QObject, QTimer, Signal
+from PySide6.QtGui import QImage
 
 from .config import ROOT, log
 
@@ -307,22 +308,23 @@ def build_command(ff, enc, fps, cursor, x, y, w, h, path, mic=None, mic_gain=1.0
         cmd += ["-f", "s16le", *queue_args(1024), "-ar", str(lrate), "-ac", "2", "-i", f"tcp://127.0.0.1:{lport}"]
         inputs.append((len(inputs), sys_gain))
     chain = video_filters(enc, bool(dda), scaled_size(w, h, max_h))
+    size = scaled_size(w, h, max_h)
     if dda and dda[0] == "gfx":
         # une seule fenêtre (comme la « capture de jeu » d'OBS) : Windows.Graphics.Capture, image sur la carte graphique
         source = (f"gfxcapture=hwnd={dda[1]}:max_framerate={fps}:capture_cursor={1 if cursor else 0}"
                   f":width=-2:height=-2")
-        parts = [",".join([source, *chain]) + "[v]"]
     elif dda:
         idx, dx, dy = dda
         source = f"ddagrab=output_idx={idx}:framerate={fps}:draw_mouse={1 if cursor else 0}:offset_x={dx}:offset_y={dy}:video_size={w}x{h}"
-        parts = [",".join([source, *chain]) + "[v]"]
     else:
         cmd += ["-f", "gdigrab", *queue_args(64), "-framerate", str(fps), "-draw_mouse", "1" if cursor else "0",
                 "-offset_x", str(x), "-offset_y", str(y), "-video_size", f"{w}x{h}", "-i", "desktop"]
-        parts = [f"[{len(inputs)}:v]" + (",".join(chain) or "null") + "[v]"]
+        source = f"[{len(inputs)}:v]null"
+    on_gpu = False                                       # l'image finale est-elle encore sur la carte graphique ?
     if cam:
-        # caméra incrustée dans le film (et cachée de l'écran) : cam = (nom DirectShow, x, y, largeur, hauteur) en fractions.
-        # Ses horodatages sont gardés tels quels : même horloge que le micro (DirectShow), donc la bouche reste calée sur la voix
+        # caméra incrustée (comme une source caméra d'OBS) : cam = (nom DirectShow, x, y, largeur, hauteur) en fractions.
+        # Ses horodatages sont gardés tels quels : même horloge que le micro (DirectShow), donc la bouche reste calée sur la voix.
+        # Les filtres nommés (@cam) reçoivent des ordres pendant l'enregistrement : la caméra se déplace en direct.
         name, fx, fy, fw, fh = cam[:5]
         flip = "hflip," if len(cam) > 5 and cam[5] else ""
         if together:
@@ -333,22 +335,29 @@ def build_command(ff, enc, fps, cursor, x, y, w, h, path, mic=None, mic_gain=1.0
         # décalage réglable (comme le « décalage de synchronisation » d'OBS) : positif = la caméra arrive plus tard
         delay = f"setpts=PTS+{cam_delay / 1000:g}/TB," if cam_delay else ""
         cw, ch = max(16, round(w * fw) // 2 * 2), max(16, round(h * fh) // 2 * 2)
-        size = scaled_size(w, h, max_h)
-        scr = (source + ",hwdownload") if dda else f"[{len(inputs)}:v]null"
+        scr = (source + ",hwdownload") if dda else source
         tail = f",scale={size[0]}:{size[1]}:flags=fast_bilinear" if size else ""
-        sep = ","
-        parts = [f"{scr}{sep}format=bgra[scr]",
+        parts = [f"{scr},format=bgra[scr]",
                  f"[{ci}:v]{delay}{flip}scale={cw}:{ch}:force_original_aspect_ratio=increase,crop={cw}:{ch},"
                  f"pad={cw + 6}:{ch + 6}:3:3:white,format=bgra[cam]",
-                 f"[scr][cam]overlay=x={round(w * fx)}:y={round(h * fy)}:eof_action=repeat:repeatlast=1{tail}"
-                 + ("[v]" if not preview else
-                    # aperçu (comme OBS) : l'image finale, caméra comprise, 30 fois par seconde en 1280 px, lue par Cadre
-                    f",split=2[v][p];[p]fps={PREVIEW_FPS},scale={preview[0]}:{preview[1]}:flags=bilinear,format=bgra[pv]")]
+                 f"[scr][cam]overlay@cam=x={round(w * fx) - 3}:y={round(h * fy) - 3}:eof_action=repeat:repeatlast=1{tail}"]
+    else:
+        parts = [",".join([source, *chain])]
+        on_gpu = bool(dda) and not any(c.startswith("hwdownload") for c in chain)
+    if preview:
+        # aperçu (comme OBS) : l'image même qui part à l'encodeur, caméra comprise, à la taille de la fenêtre d'aperçu.
+        # Rapatriée de la carte graphique seulement à ce rythme-là, réduite sur le processeur, lue en continu par Cadre.
+        pw, ph, pfps = preview
+        get = "hwdownload,format=bgra," if on_gpu else ""
+        parts[-1] += (f",split=2[v][p];[p]fps={pfps},{get}scale={pw}:{ph}:flags=bilinear,format=bgra[pv]")
+    else:
+        parts[-1] += "[v]"
     graphs = [";".join(parts)]                           # l'image seule dans son graphe : elle démarre sans attendre le son
     maps = ["-map", "[v]"]
     if inputs:
         # micro et son de l'ordinateur calés sur l'image : une petite dérive d'horloge est rattrapée en douceur
-        parts = [f"[{i}:a]volume={g:g},aresample=48000:async=1000[a{i}]" for i, g in inputs]
+        # le micro (entrée 0) a un volume nommé : le mélangeur le change en direct (ordre « volume » envoyé à ffmpeg)
+        parts = [f"[{i}:a]volume{'@mic' if mic and i == 0 else ''}={g:g},aresample=48000:async=1000[a{i}]" for i, g in inputs]
         if len(inputs) >= 2:
             parts.append("".join(f"[a{i}]" for i, _ in inputs) + f"amix=inputs={len(inputs)}:duration=longest:normalize=0[aout]")
             out = "[aout]"
@@ -365,17 +374,78 @@ def build_command(ff, enc, fps, cursor, x, y, w, h, path, mic=None, mic_gain=1.0
     # MKV (au choix) : lisible lui aussi même après une coupure brutale. Toujours 5 arguments en fin (le replay les remplace).
     tail = (["-f", "matroska", "-flush_packets", "1", path] if str(path).lower().endswith(".mkv") else
             ["-movflags", "+frag_keyframe+delay_moov+default_base_moof", "-flush_packets", "1", path])
-    extra = ["-map", "[pv]", "-c:v", "rawvideo", "-f", "rawvideo", "pipe:1"] if cam and preview else []
+    extra = ["-map", "[pv]", "-c:v", "rawvideo", "-f", "rawvideo", "pipe:1"] if preview else []
     return cmd + [a for g in graphs for a in ("-filter_complex", g)] + [*maps, *vca, "-g", str(fps * 2), *tail, *extra]
 
 
-PREVIEW_FPS = 30
-
-
-def preview_size(w, h, max_h, width=1280):
-    """Taille de l'image d'aperçu envoyée par ffmpeg (largeur fixe, hauteur paire)."""
+def preview_size(w, h, max_h, width):
+    """Taille de l'image d'aperçu envoyée par ffmpeg : celle de la fenêtre d'aperçu (jamais plus que la vidéo), paire."""
     size = scaled_size(w, h, max_h) or (w, h)
-    return width, max(2, round(width * size[1] / size[0]) // 2 * 2)
+    width = max(320, min(size[0], int(width)))
+    return width // 2 * 2, max(2, round(width * size[1] / size[0]) // 2 * 2)
+
+
+def output_gain(cfg, device):
+    """Volume réglé dans le mélangeur pour cette sortie (muet = 0). Ancien réglage commun en repli."""
+    key = device or ""
+    if cfg["rec_mutes"].get(key):
+        return 0.0
+    return float(cfg["rec_output_gains"].get(key, cfg["rec_sys_gain"]))
+
+
+def mic_volume(cfg):
+    return 0.0 if cfg["rec_mutes"].get("@mic") else float(cfg["rec_mic_gain"])
+
+
+class OutputMeter:
+    """Niveau crête d'une sortie son (0..1), lu à part (WASAPI loopback) pour les vu-mètres du mélangeur."""
+
+    def __init__(self, device=None):
+        self.level = 0.0
+        self._pa = self._stream = None
+        try:
+            import numpy as np
+            import pyaudiowpatch as pa
+
+            self._np = np
+            self._pa = pa.PyAudio()
+            dev = None
+            if device:
+                dev = next((d for d in self._pa.get_loopback_device_info_generator()
+                            if d["name"].replace(" [Loopback]", "") == device), None)
+            else:
+                dev = self._pa.get_default_wasapi_loopback()
+            if dev is None:
+                raise OSError(f"sortie « {device} » introuvable")
+            ch = max(1, int(dev["maxInputChannels"]))
+            rate = int(dev["defaultSampleRate"])
+            self._stream = self._pa.open(format=pa.paFloat32, channels=ch, rate=rate, input=True,
+                                         input_device_index=dev["index"], frames_per_buffer=int(rate * 0.02),
+                                         stream_callback=self._on_audio)
+        except Exception as e:
+            log(f"vu-mètre indisponible ({device or 'sortie par défaut'}) : {e}")
+            self.close()
+
+    def _on_audio(self, data, frames, _info, _status):
+        x = self._np.frombuffer(data, dtype=self._np.float32)
+        self.level = float(min(1.0, self._np.abs(x).max())) if x.size else 0.0
+        return (None, 0)
+
+    def read(self):
+        v = self.level
+        self.level *= 0.85                               # retombe doucement quand Windows n'envoie plus rien
+        return v
+
+    def close(self):
+        try:
+            if self._stream is not None:
+                self._stream.stop_stream()
+                self._stream.close()
+            if self._pa is not None:
+                self._pa.terminate()
+        except Exception:
+            pass
+        self._stream = self._pa = None
 
 
 def list_outputs():
@@ -466,7 +536,8 @@ class Loopback(threading.Thread):
                     if right < self.channels:
                         st[:, 0] += 0.5 * x[:, left]
                         st[:, 1] += 0.5 * x[:, right]
-        return (np.clip(st * self.gain, -1.0, 1.0) * 32767).astype("<i2").tobytes()
+        st = np.clip(st * self.gain, -1.0, 1.0)
+        return (st * 32767).astype("<i2").tobytes()
 
     def run(self):
         try:
@@ -563,6 +634,7 @@ def video_frame(path, seconds=0.3):
 class Recorder(QObject):
     stopped = Signal(str, float)        # chemin, durée en secondes
     failed = Signal(str)
+    preview_image = Signal(QImage)      # image d'aperçu envoyée par ffmpeg (fil de lecture → fenêtre d'aperçu)
 
     def __init__(self, cfg):
         super().__init__()
@@ -574,8 +646,10 @@ class Recorder(QObject):
         self._thread = None
         self.loop = None
         self.cam = None                 # caméra incrustée par ffmpeg : (nom, x, y, l, h) en fractions de l'image
-        self.preview = None             # avec la caméra : (l, h) de l'image d'aperçu que ffmpeg envoie
-        self.preview_frame = None       # dernière image d'aperçu (octets BGRA)
+        self.preview_width = 0          # largeur voulue par la fenêtre d'aperçu (0 : pas d'aperçu envoyé par ffmpeg)
+        self.preview = None             # (l, h, i/s) de l'image d'aperçu que ffmpeg envoie
+        self._cmd_lock = threading.Lock()
+        self._size = (0, 0)             # taille capturée (avant réduction) : repère des ordres envoyés à la caméra
         self.window = None              # fenêtre seule (hwnd), sinon l'écran ou une zone
         self.segments = None            # replay : dossier où ffmpeg écrit en boucle des morceaux de 2 s (sinon un MP4)
         self.segment_count = 0
@@ -589,8 +663,10 @@ class Recorder(QObject):
         if not ff:
             raise RuntimeError("ffmpeg est introuvable")
         w, h = even(w), even(h)
-        self.preview_frame = None
-        self.preview = preview_size(w, h, self.cfg["rec_height"]) if self.cam and not self.segments else None
+        self._size = (w, h)
+        self.preview = None
+        if self.preview_width and not self.segments:
+            self.preview = (*preview_size(w, h, self.cfg["rec_height"], self.preview_width), min(60, self.cfg["fps"]))
         os.makedirs(os.path.dirname(path), exist_ok=True)
         enc = detect_encoder()
         saved = self.cfg["rec_mic"]
@@ -606,7 +682,7 @@ class Recorder(QObject):
         self.loops = []
         if self.cfg["rec_system"]:
             for device in (self.cfg["rec_outputs"] or [None]):     # une ou plusieurs sorties, ou celle par défaut
-                loop = Loopback(self.cfg["rec_sys_gain"], device)
+                loop = Loopback(output_gain(self.cfg, device), device)
                 loop.start()
                 loop.ready.wait(4)
                 if loop.error or not loop.ready.is_set() or not loop.is_alive():
@@ -618,7 +694,7 @@ class Recorder(QObject):
         self.loop = self.loops[0] if self.loops else None
         self.audio = " + ".join(t for t, on in (("micro", bool(mic)), ("son", bool(self.loops))) if on)
         dda = ("gfx", self.window) if self.window else dda_target(x, y, w, h) if detect_dda(enc) else None
-        cmd = build_command(ff, enc, self.cfg["fps"], self.cfg["cursor"], x, y, w, h, path, mic=mic, mic_gain=self.cfg["rec_mic_gain"],
+        cmd = build_command(ff, enc, self.cfg["fps"], self.cfg["cursor"], x, y, w, h, path, mic=mic, mic_gain=mic_volume(self.cfg),
                             loops=[(lp.port, lp.rate) for lp in self.loops], dda=dda, codec=self.cfg["rec_codec"],
                             quality=self.cfg["rec_quality"], max_h=self.cfg["rec_height"], audio_kbps=self.cfg["rec_audio_kbps"],
                             cam=None if self.segments else self.cam, preview=self.preview,
@@ -658,17 +734,49 @@ class Recorder(QObject):
                 self._stderr.append(line.split("]", 1)[1].strip())
 
     def _read_preview(self, proc, size):
-        """Lit sans arrêt les images d'aperçu (sinon ffmpeg attendrait et l'enregistrement en souffrirait), garde la dernière."""
-        n = size[0] * size[1] * 4
+        """Lit sans arrêt les images d'aperçu (sinon ffmpeg attendrait et l'enregistrement en souffrirait) et les passe à la
+        fenêtre d'aperçu dès qu'elles arrivent : pas de minuterie, pas d'image en retard."""
+        pw, ph = size[:2]
+        n = pw * ph * 4
         try:
             while True:
                 data = proc.stdout.read(n)
                 if not data or len(data) < n:
                     break
                 if proc is self.proc:
-                    self.preview_frame = data
+                    self.preview_image.emit(QImage(data, pw, ph, pw * 4, QImage.Format_RGB32).copy())
         except (OSError, ValueError):
             pass
+
+    # ---------- ordres envoyés à ffmpeg pendant l'enregistrement ----------
+    def send(self, target, command, arg):
+        """Touche « C » de ffmpeg : ordre à un filtre nommé, appliqué à l'image ou au son suivant (ffmpeg lit une touche
+        toutes les 0,05 s, -stats_period)."""
+        if not self.active or self.proc is None:
+            return
+        with self._cmd_lock:
+            try:
+                self.proc.stdin.write(f"C{target} -1 {command} {arg}\n".encode())
+                self.proc.stdin.flush()
+            except OSError:
+                pass
+
+    def move_cam(self, fx, fy):
+        """Déplace la caméra incrustée (fractions de l'image capturée)."""
+        if not self.cam:
+            return
+        w, h = self._size
+        self.cam = (self.cam[0], fx, fy, *self.cam[3:])
+        self.send("overlay@cam", "x", round(w * fx) - 3)
+        self.send("overlay@cam", "y", round(h * fy) - 3)
+
+    def set_mic_gain(self, gain):
+        self.send("volume@mic", "volume", f"{gain:.3f}")
+
+    def set_output_gain(self, device, gain):
+        for loop in self.loops:
+            if (loop.device or "") == (device or ""):
+                loop.gain = gain
 
     def elapsed(self):
         return time.time() - self.t0 if self.active and self.t0 else 0.0

@@ -19,7 +19,7 @@ from .hotkey import Hotkey, label_for
 from . import sounds
 from .hotkey import refusal_reason
 from .replay import Replay
-from .recorder import Recorder, detect_dda, detect_encoder, ffmpeg_path, find_mic, mics
+from .recorder import Recorder, detect_dda, detect_encoder, ffmpeg_path, find_mic, list_cameras, mics
 from .screens import grab_desktop, screen_list, window_rects
 from .ui.overlay import Overlay
 from .ui.live import bring_to_front, open_live
@@ -32,6 +32,7 @@ from .version import VERSION
 SERVER_NAME = "Cadre-single-instance"
 REC_HOTKEY_ID = 0xCAD2
 REPLAY_HOTKEY_ID = 0xCAD3
+PREVIEW_HOTKEY_ID = 0xCAD4
 
 
 class _Encoder(QObject):
@@ -82,7 +83,7 @@ def run():
     recorder = Recorder(cfg)
     replay = Replay(cfg)
     state = {"overlay": None, "restore": False, "rec_restore": False}
-    rec_ui = {"frame": None, "bar": None, "live": None, "region": None, "preview": None}
+    rec_ui = {"frame": None, "bar": None, "live": None, "region": None, "box": None}
     montages = {}
 
     def hotkey_text():
@@ -221,34 +222,44 @@ def run():
     def begin_film(rect, scale, frame):
         x, y, w, h = (round(rect.x() * scale), round(rect.y() * scale), round(rect.width() * scale), round(rect.height() * scale))
         recorder.cam = None
-        cam = state.get("camera")
-        # comme OBS : la caméra quitte l'écran pendant l'enregistrement, ffmpeg l'incruste à sa place (calée sur le micro,
-        # même horloge DirectShow) et l'aperçu montre l'image finale
-        if cam is not None and cam.isVisible():
-            g = cam.geometry().intersected(rect)
-            if not g.isEmpty():
-                desc = cam.device_name()
-                names = state.get("dshow_cams") or []
-                name = desc if desc in names or not names else next((n for n in names if desc.lower() in n.lower()), names[0])
-                recorder.cam = (name, (g.x() - rect.x()) / rect.width(), (g.y() - rect.y()) / rect.height(),
-                                g.width() / rect.width(), g.height() / rect.height(), cfg["cam_mirror"])
-                state["cam_frac"] = list(recorder.cam[1:5])
-                cam.pause()                              # la webcam passe à ffmpeg, la fenêtre quitte l'écran
-                state["cam_paused"] = True
-                log(f"caméra dans le film : {name}")
+        state["rec_starting"] = True                     # la webcam ne doit plus être rouverte par Qt : ffmpeg la prend
+        st = state.get("studio")
+        if cfg["rec_preview"] and (st is None or not st.isVisible()) and not state.get("studio_hidden"):
+            st = open_studio(box=(x, y, w, h))
+        if cfg["cam_on"]:
+            # comme OBS : la caméra est une source de la vidéo, à la place choisie dans l'aperçu ; ffmpeg l'incruste, calée sur
+            # le micro (même entrée DirectShow). Qt la libère d'abord : une webcam ne s'ouvre qu'une fois.
+            feed = state.pop("cam_feed", None)
+            desc = cfg["cam_device"] or (feed.device_name() if feed is not None else "")
+            ratio = 1.0 if cfg["cam_square"] else (feed.ratio if feed is not None else st.cam_ratio if st is not None else 16 / 9)
+            if feed is not None:
+                feed.stop()
+                feed.deleteLater()
+            names = state.get("dshow_cams") or list_cameras()
+            if names:
+                name = desc if desc in names else next((n for n in names if desc and desc.lower() in n.lower()), names[0])
+                fx, fy, fw = (cfg["cam_frac"] if len(cfg["cam_frac"]) == 3 else [0.73, 0.69, 0.25])
+                fh = min(1.0, fw * (w / max(1, h)) / ratio)
+                fx, fy = min(max(0.0, fx), 1 - fw), min(max(0.0, fy), 1 - fh)
+                recorder.cam = (name, fx, fy, fw, fh, cfg["cam_mirror"])
+                log(f"caméra dans la vidéo : {name}")
+            else:
+                notify("Caméra introuvable", "Enregistrement sans caméra", 3000)
+        recorder.preview_width = st.preview_width() if st is not None and st.isVisible() else 0
         if replay.active:                                # un seul ffmpeg sur le micro : le replay reprend après le film
             replay.rec.stop()
         path = new_path(cfg["folder"], ".mkv" if cfg["rec_container"] == "mkv" else ".mp4")
         try:
             recorder.start(x, y, w, h, str(path))
         except (RuntimeError, OSError) as e:
-            if state.pop("cam_paused", False) and state.get("camera") is not None:
-                state["camera"].resume()
+            state["rec_starting"] = False
+            QTimer.singleShot(400, cam_feed_sync)
             tray.showMessage("Enregistrement impossible", str(e), QSystemTrayIcon.Warning, 5000)
             if state["rec_restore"]:
                 state["rec_restore"] = False
                 show_window()
             return
+        state["rec_starting"] = False
         if frame:
             rec_ui["frame"] = RecordFrame(rect)
             rec_ui["frame"].show()
@@ -267,15 +278,10 @@ def run():
             bar.show()
             exclude_from_capture(bar)                     # la barre reste visible à l'écran mais n'apparaît jamais dans la vidéo
         rec_ui["bar"] = bar
-        if cfg["rec_preview"]:
-            from .ui.preview import PreviewWindow
-            pv = PreviewWindow((x, y, w, h), recorder.elapsed, lambda: bar.mic.level, cfg, recorder)
-            pv.place(win.frameGeometry() if win.isVisible() else None)
-            pv.stop_requested.connect(stop_recording)
-            pv.show()
-            exclude_from_capture(pv)
-            pv.start()
-            rec_ui["preview"] = pv
+        rec_ui["box"] = (x, y, w, h)
+        if st is not None:
+            st.enter_recording(recorder)
+            st.set_source((x, y, w, h))
         rec_act.setText("Arrêter l'enregistrement")
         tray.setToolTip("Cadre : enregistrement en cours")
 
@@ -304,8 +310,8 @@ def run():
         if recorder.active:
             if rec_ui["bar"]:
                 rec_ui["bar"].set_finishing()
-            if rec_ui["preview"] is not None:
-                rec_ui["preview"].stop.setEnabled(False)
+            if state.get("studio") is not None:
+                state["studio"].set_finishing()
             recorder.stop()
 
     def discard_recording():
@@ -315,16 +321,17 @@ def run():
 
     def close_rec_ui():
         close_live()
-        if state.pop("cam_paused", False) and state.get("camera") is not None:
-            QTimer.singleShot(400, state["camera"].resume)
         if rec_ui["frame"] is not None:
             rec_ui["frame"].hide()
             rec_ui["frame"].deleteLater()
         if rec_ui["bar"] is not None:
             rec_ui["bar"].dispose()                      # la barre et son témoin (point rouge ou liseré)
-        if rec_ui.get("preview") is not None:
-            rec_ui["preview"].dispose()
-        rec_ui["frame"] = rec_ui["bar"] = rec_ui["preview"] = None
+        st = state.get("studio")
+        if st is not None:
+            st.leave_recording()
+            st.set_source(source_box())
+        QTimer.singleShot(400, cam_feed_sync)            # la webcam revient dans l'aperçu une fois libérée par ffmpeg
+        rec_ui["frame"] = rec_ui["bar"] = rec_ui["box"] = None
         include_in_capture(win)
         rec_act.setText(f"Enregistrer l'écran  ({rec_hotkey_text()})")
         tray.setToolTip("Cadre")
@@ -383,38 +390,113 @@ def run():
 
     # ---------- caméra ----------
     def set_camera(on):
-        cam = state.get("camera")
-        if on and cam is None:
-            from .ui.camera import CameraWindow
-            cam = state["camera"] = CameraWindow(cfg)
-            from .recorder import list_cameras
-            threading.Thread(target=lambda: state.__setitem__("dshow_cams", list_cameras()), daemon=True).start()
-            cam.closed.connect(lambda: set_camera(False))
-            cam.show()
-        elif not on and cam is not None:
-            state["camera"] = None
-            cam.closed.disconnect()
-            cam.close()
+        """Caméra dans la vidéo (oui / non). Elle se place dans l'aperçu, jamais sur l'écran filmé."""
+        on = bool(on)
         if not win.quitting:
-            cfg.set("cam_on", bool(on))                  # la caméra revient toute seule au prochain lancement
+            cfg.set("cam_on", on)
+        if on and not state.get("dshow_cams"):
+            threading.Thread(target=lambda: state.__setitem__("dshow_cams", list_cameras()), daemon=True).start()
         cam_act.blockSignals(True)
-        cam_act.setChecked(bool(on))
+        cam_act.setChecked(on)
         cam_act.blockSignals(False)
-        win.record.set_camera_shown(bool(on))
+        win.record.set_camera_shown(on)
+        st = state.get("studio")
+        if st is not None:
+            st.set_camera(on)
+        if on and not recorder.active and (st is None or not st.isVisible()):
+            open_studio()                                # pour la placer
+        cam_feed_sync()
+
+    def cam_feed_sync():
+        """La webcam n'est lue par Qt que pour l'aperçu visible, caméra demandée, hors enregistrement."""
+        st = state.get("studio")
+        want = bool(cfg["cam_on"] and st is not None and st.isVisible() and not recorder.active
+                    and not state.get("rec_starting"))
+        feed = state.get("cam_feed")
+        if want and feed is None:
+            from .ui.camera import CameraFeed
+            feed = state["cam_feed"] = CameraFeed(cfg)
+            feed.frame.connect(on_cam_frame)
+            feed.failed.connect(lambda msg: state.get("studio") and state["studio"].set_camera(cfg["cam_on"], msg))
+            st.set_cam_ratio(feed.ratio)
+            st.set_camera(True, feed.error or "Caméra…")
+            feed.start()
+        elif not want and feed is not None:
+            state["cam_feed"] = None
+            feed.stop()
+            feed.deleteLater()
+
+    def on_cam_frame(img):
+        st = state.get("studio")
+        if st is not None:
+            st.set_cam_image(img)
+
+    # ---------- aperçu (comme OBS) ----------
+    def source_box():
+        """Ce qui sera filmé (pixels réels), pour l'aperçu avant l'enregistrement. Zone : l'écran choisi."""
+        screens = screen_list()
+        if cfg["rec_target"] == "window":
+            from .screens import find_window, window_rect
+            hwnd, _ = find_window(cfg["rec_window_exe"], cfg["rec_window_title"])
+            if hwnd:
+                scale = max(s for _, _, s in screens)
+                r = window_rect(hwnd, scale)
+                return (round(r.x() * scale), round(r.y() * scale), round(r.width() * scale), round(r.height() * scale))
+        if cfg["rec_target"] == "all":
+            r = QRect()
+            for _, g, _ in screens:
+                r = r.united(g)
+            scale = max(s for _, _, s in screens)
+        else:
+            _, r, scale = screens[min(cfg["rec_screen"], len(screens) - 1)]
+        return (round(r.x() * scale), round(r.y() * scale), round(r.width() * scale), round(r.height() * scale))
+
+    def open_studio(box=None):
+        st = state.get("studio")
+        if st is None:
+            from .ui.preview import PreviewWindow
+            st = state["studio"] = PreviewWindow(cfg, preview_text())
+            st.record_clicked.connect(toggle_recording)
+            st.discard_clicked.connect(discard_recording)
+            st.camera_toggled.connect(set_camera)
+            st.cam_moved.connect(recorder.move_cam)
+            st.gain_changed.connect(on_gain)
+            st.closed.connect(lambda: QTimer.singleShot(0, cam_feed_sync))
+            st.place(win.geometry() if win.isVisible() else None)
+        state["studio_hidden"] = False
+        st.set_camera(cfg["cam_on"])
+        st.show()
+        exclude_from_capture(st)                         # visible à l'écran, jamais dans la vidéo
+        st.raise_()
+        if recorder.active and not st.recording:
+            st.enter_recording(recorder)
+        st.set_source(box or rec_ui["box"] or source_box())
+        cam_feed_sync()
+        return st
+
+    def toggle_studio():
+        """F6 : cache ou montre l'aperçu, même pendant un jeu en plein écran."""
+        st = state.get("studio")
+        if st is not None and st.isVisible():
+            state["studio_hidden"] = True
+            st.hide()
+            cam_feed_sync()
+        else:
+            open_studio()
+
+    def on_gain(key, gain):
+        if key == "@mic":
+            recorder.set_mic_gain(gain)
+        else:
+            recorder.set_output_gain(key, gain)
 
     def note_camera(path):
-        """Place de la caméra dans le film (fractions de l'image) : le Montage s'en sert pour « Caméra + jeu »."""
-        cam, region = state.get("camera"), rec_ui.get("region")
-        fr = state.pop("cam_frac", None)
-        if fr is None and (cam is None or region is None or not cam.isVisible()):
+        """Place de la caméra dans la vidéo (fractions de l'image, la dernière si on l'a déplacée) : le Montage s'en sert
+        pour « Caméra + jeu »."""
+        if not recorder.cam:
             return
-        g = cam.geometry().intersected(region) if fr is None else None
-        if g is not None and g.isEmpty():
-            return
-        fr = fr or [(g.x() - region.x()) / region.width(), (g.y() - region.y()) / region.height(),
-              g.width() / region.width(), g.height() / region.height()]
         try:
-            Path(path).with_suffix(".camera.json").write_text(json.dumps({"cam": fr}), encoding="utf-8")
+            Path(path).with_suffix(".camera.json").write_text(json.dumps({"cam": list(recorder.cam[1:5])}), encoding="utf-8")
         except OSError as e:
             log(f"place de la caméra non notée : {e}")
 
@@ -463,6 +545,25 @@ def run():
     hotkey = Hotkey(app, lambda: QTimer.singleShot(0, start_capture))
     rec_hotkey = Hotkey(app, lambda: QTimer.singleShot(0, toggle_recording), REC_HOTKEY_ID)
     replay_hotkey = Hotkey(app, lambda: QTimer.singleShot(0, save_replay), REPLAY_HOTKEY_ID)
+    preview_hotkey = Hotkey(app, lambda: QTimer.singleShot(0, toggle_studio), PREVIEW_HOTKEY_ID)
+
+    def preview_text():
+        return label_for(cfg["preview_hotkey_vk"], cfg["preview_hotkey_mods"], cfg["preview_hotkey_label"])
+
+    def on_preview_hotkey_chosen(vk, mods):
+        text = label_for(vk, mods)
+        old = (cfg["preview_hotkey_vk"], cfg["preview_hotkey_mods"])
+        if register(preview_hotkey, vk, mods, quiet=True):
+            cfg.set("preview_hotkey_vk", vk)
+            cfg.set("preview_hotkey_mods", mods)
+            cfg.set("preview_hotkey_label", text)
+            win.settings.preview_hotkey_result(True, text)
+            studio_act.setText(f"Aperçu  ({text})")
+            if state.get("studio") is not None:
+                state["studio"].hint.setText(f"{text} : cacher / montrer l'aperçu")
+        else:
+            register(preview_hotkey, *old, quiet=True)
+            win.settings.preview_hotkey_result(False, text, refusal_reason(vk, mods))
 
     def on_replay_hotkey_chosen(vk, mods):
         text = label_for(vk, mods)
@@ -518,6 +619,7 @@ def run():
     replay_act = QAction("Enregistrer le replay", menu)
     cam_act = QAction("Caméra", menu)
     cam_act.setCheckable(True)
+    studio_act = QAction("Aperçu", menu)
     open_act = QAction("Ouvrir Cadre", menu)
     quit_act = QAction("Quitter", menu)
 
@@ -563,6 +665,7 @@ def run():
         hotkey.unregister()
         rec_hotkey.unregister()
         replay_hotkey.unregister()
+        preview_hotkey.unregister()
         replay.stop()
         tray.hide()
         app.quit()
@@ -584,7 +687,10 @@ def run():
     replay_act.triggered.connect(save_replay)
     win.record.replay_toggled.connect(set_replay)
     win.settings.replay_hotkey_changed.connect(on_replay_hotkey_chosen)
-    for a in (cap_act, rec_act, replay_act, cam_act, open_act):
+    studio_act.triggered.connect(toggle_studio)
+    win.record.studio_requested.connect(open_studio)
+    win.settings.preview_hotkey_changed.connect(on_preview_hotkey_chosen)
+    for a in (cap_act, rec_act, replay_act, studio_act, cam_act, open_act):
         menu.addAction(a)
     menu.addSeparator()
     menu.addAction(quit_act)
@@ -637,12 +743,20 @@ def run():
         win.settings.replay_hotkey_result(False, replay_text())
     replay_act.setText(f"Enregistrer le replay  ({replay_text()})")
     QTimer.singleShot(6000, start_replay)
+    if not register(preview_hotkey, cfg["preview_hotkey_vk"], cfg["preview_hotkey_mods"], quiet=True):
+        win.settings.preview_hotkey_result(False, preview_text())
+    studio_act.setText(f"Aperçu  ({preview_text()})")
+    # caméra gardée d'un lancement à l'autre : elle reste dans la vidéo, sans ouvrir l'aperçu au démarrage
+    cam_act.blockSignals(True)
+    cam_act.setChecked(cfg["cam_on"])
+    cam_act.blockSignals(False)
+    win.record.set_camera_shown(cfg["cam_on"])
     if cfg["cam_on"]:
-        QTimer.singleShot(2000, lambda: set_camera(True))            # après le démarrage de Windows : micro et écrans prêts
+        threading.Thread(target=lambda: state.__setitem__("dshow_cams", list_cameras()), daemon=True).start()
     # mise à jour de Cadre : jamais pendant un film, une capture ou une annotation (autre fenêtre ouverte)
     def busy():
         return recorder.active or state["overlay"] is not None or any(
-            w.isVisible() and w is not win and w is not state.get("camera") for w in QApplication.topLevelWidgets() if w.isWindow() and not isinstance(w, QMenu))
+            w.isVisible() and w is not win and w is not state.get("studio") for w in QApplication.topLevelWidgets() if w.isWindow() and not isinstance(w, QMenu))
 
     upd = autoupdate.Updater(
         "Cadre", "cadre", VERSION, auto=lambda: cfg["auto_update"], quit_app=quit_app, data_dir=DATA, busy=busy,
