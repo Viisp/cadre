@@ -264,12 +264,7 @@ class Preview(QWidget):
     def wheelEvent(self, e):
         if not (self.split_on and self.src_size):
             return super().wheelEvent(e)
-        zone = self._split_zone(e.position())
-        if zone in ("cam", "game"):
-            c = self.split[zone]
-            c[2] = min(8.0, max(1.0, c[2] * (1.1 if e.angleDelta().y() > 0 else 1 / 1.1)))
-            self.update()
-            self.box_moved.emit()
+        # caméra et jeu se cadrent tout seuls (place de la caméra notée à l'enregistrement) : plus de zoom à la main (Tom)
 
     def _paint_subs(self, p):
         rect, W, H = self.out_frame()
@@ -388,9 +383,6 @@ class Preview(QWidget):
             zone = self._split_zone(e.position())
             if zone == "top":
                 self._drag = ("top", e.position(), self.split["top"])
-            elif zone:
-                self._drag = (zone, e.position(), list(self.split[zone]))
-                self.setCursor(Qt.ClosedHandCursor)
         elif self.tiktok and self.src_size:
             self._drag = ("box", e.position(), list(self.center))
             self.setCursor(Qt.ClosedHandCursor)
@@ -400,7 +392,7 @@ class Preview(QWidget):
             over = self._sub_rect.contains(e.position())
             if self.split_on and not over:
                 zone = self._split_zone(e.position())
-                self.setCursor(Qt.SizeVerCursor if zone == "top" else Qt.OpenHandCursor if zone else Qt.ArrowCursor)
+                self.setCursor(Qt.SizeVerCursor if zone == "top" else Qt.ArrowCursor)
                 self.update()
                 return
             self.setCursor(Qt.OpenHandCursor if over or self.tiktok else Qt.ArrowCursor)
