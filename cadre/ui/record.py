@@ -27,6 +27,14 @@ def exclude_from_capture(widget):
         return False
 
 
+def include_in_capture(widget):
+    """Annule exclude_from_capture : la fenêtre redevient visible dans les captures."""
+    try:
+        return bool(_user32.SetWindowDisplayAffinity(int(widget.winId()), 0))
+    except Exception:
+        return False
+
+
 MARGIN = 3      # le cadre est dessiné à l'extérieur de la zone filmée : il n'apparaît jamais dans la vidéo
 
 

@@ -404,9 +404,6 @@ class RecordPage(QWidget):
         self.cam_toggle.toggled.connect(self.camera_toggled.emit)
         c_cam.add_row(Row("Afficher la caméra", "Glisse-la où tu veux, molette pour la taille, clic droit : miroir",
                           self.cam_toggle))
-        in_film = Toggle(cfg["cam_in_film"])
-        in_film.toggled.connect(lambda v: self.cfg.set("cam_in_film", v))
-        c_cam.add_row(Row("Cachée pendant l'enregistrement", "Dans la vidéo à la même place, mais plus sur ton écran", in_film))
         self.lay.addWidget(c_cam)
         self.lay.addStretch()
         make_tabs(self.lay, cfg, "record", side=True)
@@ -639,6 +636,10 @@ class SettingsPage(QWidget):
         card4.add_row(hint_row)
         sounds = Toggle(cfg["rec_sounds"])
         sounds.toggled.connect(lambda v: cfg.set("rec_sounds", v))
+        preview = Toggle(cfg["rec_preview"])
+        preview.toggled.connect(lambda v: cfg.set("rec_preview", v))
+        card4.add_row(Row("Aperçu sur l'autre écran", "Pendant l'enregistrement : l'image, le chrono et le micro. Jamais dans la vidéo",
+                          preview))
         montage = Toggle(cfg["rec_open_montage"])
         montage.toggled.connect(lambda v: cfg.set("rec_open_montage", v))
         card4.add_row(Row("Montage après l'enregistrement", "Ouvre la mini timeline : couper, ajouter des sous-titres, version TikTok", montage))

@@ -56,7 +56,8 @@ DEFAULTS = {
     "cam_device": "",           # caméra (webcam) affichée à l'écran, vide = la première trouvée
     "cam_geom": [],             # place et taille de la fenêtre caméra [x, y, l, h]
     "cam_mirror": True,
-    "cam_in_film": True,        # pendant un film : caméra incrustée par ffmpeg et cachée de l'écran         # caméra en miroir (comme dans une glace)
+    "rec_preview": True,        # pendant l'enregistrement : aperçu (image, chrono, micro) sur un autre écran que celui filmé
+    "preview_geom": [],         # place et taille de la fenêtre d'aperçu [x, y, l, h]
     "tray_hint_shown": False,
     "auto_update": False,       # mise à jour de Cadre : False = demander « Mettre à jour ? », True = toute seule
 }

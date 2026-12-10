@@ -23,7 +23,7 @@ from .recorder import Recorder, detect_dda, detect_encoder, ffmpeg_path, find_mi
 from .screens import grab_desktop, screen_list, window_rects
 from .ui.overlay import Overlay
 from .ui.live import bring_to_front, open_live
-from .ui.record import RecordBar, RecordFrame, exclude_from_capture
+from .ui.record import RecordBar, RecordFrame, exclude_from_capture, include_in_capture
 from .ui.theme import QSS
 from .ui.notice import notify
 from .ui.window import MainWindow
@@ -82,7 +82,7 @@ def run():
     recorder = Recorder(cfg)
     replay = Replay(cfg)
     state = {"overlay": None, "restore": False, "rec_restore": False}
-    rec_ui = {"frame": None, "bar": None, "live": None, "region": None}
+    rec_ui = {"frame": None, "bar": None, "live": None, "region": None, "preview": None}
     montages = {}
 
     def hotkey_text():
@@ -164,9 +164,8 @@ def run():
         if not ffmpeg_path():
             tray.showMessage("Enregistrement indisponible", "ffmpeg est introuvable.", QSystemTrayIcon.Warning, 5000)
             return
-        state["rec_restore"] = win.isVisible()
-        if state["rec_restore"]:
-            win.hide()                                   # la fenêtre de Cadre ne doit pas être filmée
+        state["rec_restore"] = False                     # Cadre reste ouvert : visible à l'écran, jamais dans la vidéo
+        exclude_from_capture(win)
         target = cfg["rec_target"]
         recorder.window = None
         log(f"enregistrement demandé : {target}")
@@ -223,7 +222,8 @@ def run():
         x, y, w, h = (round(rect.x() * scale), round(rect.y() * scale), round(rect.width() * scale), round(rect.height() * scale))
         recorder.cam = None
         cam = state.get("camera")
-        if cam is not None and cam.isVisible() and cfg["cam_in_film"]:
+        # la caméra est une fenêtre filmée avec l'écran ; seule la source « une fenêtre » ne la voit pas : ffmpeg l'incruste
+        if cam is not None and cam.isVisible() and recorder.window is not None:
             g = cam.geometry().intersected(rect)
             if not g.isEmpty():
                 desc = cam.device_name()
@@ -266,6 +266,17 @@ def run():
             bar.show()
             exclude_from_capture(bar)                     # la barre reste visible à l'écran mais n'apparaît jamais dans la vidéo
         rec_ui["bar"] = bar
+        if cfg["rec_preview"]:
+            from .ui.preview import PreviewWindow
+            pv = PreviewWindow((x, y, w, h), recorder.elapsed, lambda: bar.mic.level, cfg)
+            if pv.place(rect):
+                pv.stop_requested.connect(stop_recording)
+                pv.show()
+                exclude_from_capture(pv)
+                pv.start()
+                rec_ui["preview"] = pv
+            else:
+                pv.deleteLater()
         rec_act.setText("Arrêter l'enregistrement")
         tray.setToolTip("Cadre : enregistrement en cours")
 
@@ -294,6 +305,8 @@ def run():
         if recorder.active:
             if rec_ui["bar"]:
                 rec_ui["bar"].set_finishing()
+            if rec_ui["preview"] is not None:
+                rec_ui["preview"].stop.setEnabled(False)
             recorder.stop()
 
     def discard_recording():
@@ -310,7 +323,10 @@ def run():
             rec_ui["frame"].deleteLater()
         if rec_ui["bar"] is not None:
             rec_ui["bar"].dispose()                      # la barre et son témoin (point rouge ou liseré)
-        rec_ui["frame"] = rec_ui["bar"] = None
+        if rec_ui.get("preview") is not None:
+            rec_ui["preview"].dispose()
+        rec_ui["frame"] = rec_ui["bar"] = rec_ui["preview"] = None
+        include_in_capture(win)
         rec_act.setText(f"Enregistrer l'écran  ({rec_hotkey_text()})")
         tray.setToolTip("Cadre")
         if state["rec_restore"]:
