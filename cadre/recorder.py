@@ -275,7 +275,7 @@ def find_mic(saved, names):
 
 
 def build_command(ff, enc, fps, cursor, x, y, w, h, path, mic=None, mic_gain=1.0, port=None, sys_gain=1.0, sys_rate=48000, dda=None,
-                  codec="h264", quality="normal", max_h=0, audio_kbps=160, loops=None, cam=None, preview=None):
+                  codec="h264", quality="normal", max_h=0, audio_kbps=160, loops=None, cam=None, preview=None, cam_delay=0):
     """Ligne de commande ffmpeg : image de l'écran, micro (DirectShow) et son de l'ordinateur (flux local), mixés dans un seul MP4.
     dda = (output_idx, x, y) : capture par duplication du bureau sur cet écran ; None : capture GDI.
     loops = [(port, fréquence)] : une entrée par sortie son enregistrée (port/sys_rate : une seule, ancienne forme)."""
@@ -288,7 +288,15 @@ def build_command(ff, enc, fps, cursor, x, y, w, h, path, mic=None, mic_gain=1.0
     # -stats_period : ffmpeg ne regarde la touche q (arrêt) qu'à ce rythme (0,5 s par défaut, le fichier finissait après la barre)
     cmd = [ff, "-hide_banner", "-loglevel", "level+info", "-nostats", "-stats_period", "0.05", "-y", *(HW_DEVICE if dda else [])]
     inputs = []                                          # (indice d'entrée, volume)
-    if mic:
+    # caméra + micro : une seule entrée DirectShow pour les deux (comme OBS, une seule horloge pour toutes les sources).
+    # Deux entrées séparées repartaient chacune de zéro à leur ouverture : la webcam s'ouvre ~0,5 s après le micro,
+    # et la voix arrivait en retard sur les lèvres d'autant.
+    together = bool(cam and mic)
+    if together:
+        cmd += ["-f", "dshow", *queue_args(1024), "-rtbufsize", "256M", "-audio_buffer_size", "50",
+                "-i", f"video={cam[0]}:audio={mic}"]
+        inputs.append((len(inputs), mic_gain))
+    elif mic:
         # horodatage par l'horloge du micro lui-même, et non au moment où ffmpeg le lit : pendant l'enregistrement de l'image,
         # ffmpeg lit le micro par paquets irréguliers, et l'heure de lecture faisait couper le son ~3 fois par seconde
         cmd += ["-f", "dshow", *queue_args(1024), "-rtbufsize", "16M", "-audio_buffer_size", "50", "-i", f"audio={mic}"]
@@ -317,15 +325,20 @@ def build_command(ff, enc, fps, cursor, x, y, w, h, path, mic=None, mic_gain=1.0
         # Ses horodatages sont gardés tels quels : même horloge que le micro (DirectShow), donc la bouche reste calée sur la voix
         name, fx, fy, fw, fh = cam[:5]
         flip = "hflip," if len(cam) > 5 and cam[5] else ""
-        ci = len(inputs) + (0 if dda else 1)
-        cmd += ["-f", "dshow", *queue_args(64), "-rtbufsize", "256M", "-i", f"video={name}"]
+        if together:
+            ci = 0                                       # la caméra est l'image de l'entrée du micro
+        else:
+            ci = len(inputs) + (0 if dda else 1)
+            cmd += ["-f", "dshow", *queue_args(64), "-rtbufsize", "256M", "-i", f"video={name}"]
+        # décalage réglable (comme le « décalage de synchronisation » d'OBS) : positif = la caméra arrive plus tard
+        delay = f"setpts=PTS+{cam_delay / 1000:g}/TB," if cam_delay else ""
         cw, ch = max(16, round(w * fw) // 2 * 2), max(16, round(h * fh) // 2 * 2)
         size = scaled_size(w, h, max_h)
         scr = (source + ",hwdownload") if dda else f"[{len(inputs)}:v]null"
         tail = f",scale={size[0]}:{size[1]}:flags=fast_bilinear" if size else ""
         sep = ","
         parts = [f"{scr}{sep}format=bgra[scr]",
-                 f"[{ci}:v]{flip}scale={cw}:{ch}:force_original_aspect_ratio=increase,crop={cw}:{ch},"
+                 f"[{ci}:v]{delay}{flip}scale={cw}:{ch}:force_original_aspect_ratio=increase,crop={cw}:{ch},"
                  f"pad={cw + 6}:{ch + 6}:3:3:white,format=bgra[cam]",
                  f"[scr][cam]overlay=x={round(w * fx)}:y={round(h * fy)}:eof_action=repeat:repeatlast=1{tail}"
                  + ("[v]" if not preview else
@@ -608,7 +621,8 @@ class Recorder(QObject):
         cmd = build_command(ff, enc, self.cfg["fps"], self.cfg["cursor"], x, y, w, h, path, mic=mic, mic_gain=self.cfg["rec_mic_gain"],
                             loops=[(lp.port, lp.rate) for lp in self.loops], dda=dda, codec=self.cfg["rec_codec"],
                             quality=self.cfg["rec_quality"], max_h=self.cfg["rec_height"], audio_kbps=self.cfg["rec_audio_kbps"],
-                            cam=None if self.segments else self.cam, preview=self.preview)
+                            cam=None if self.segments else self.cam, preview=self.preview,
+                            cam_delay=self.cfg["cam_delay"])
         log(f"enregistrement : {w}x{h} en ({x},{y}), {self.cfg['fps']} i/s, {enc}, "
             f"capture {'fenêtre (gfxcapture)' if dda and dda[0] == 'gfx' else 'ddagrab écran ' + str(dda[0]) if dda else 'gdigrab'}, {self.cfg['rec_codec']} {self.cfg['rec_quality']} "
             f"{self.cfg['rec_height'] or 'origine'}, audio : {self.audio or 'aucun'}")

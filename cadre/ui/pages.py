@@ -404,6 +404,11 @@ class RecordPage(QWidget):
         self.cam_toggle.toggled.connect(self.camera_toggled.emit)
         c_cam.add_row(Row("Afficher la caméra", "Place-la avant d'enregistrer. Pendant l'enregistrement elle quitte l'écran : elle est dans la vidéo et l'aperçu",
                           self.cam_toggle))
+        steps = [-300, -200, -100, -50, 0, 50, 100, 200, 300]
+        delay = Select([(("Aucun" if v == 0 else f"{v:+d} ms".replace("-", "−")), v) for v in steps],
+                       cfg["cam_delay"] if cfg["cam_delay"] in steps else 0, 160)
+        delay.currentIndexChanged.connect(lambda _: self.cfg.set("cam_delay", delay.currentData()))
+        c_cam.add_row(Row("Décalage caméra", "Si les lèvres bougent avant la voix : plus. Après la voix : moins", delay))
         self.lay.addWidget(c_cam)
         self.lay.addStretch()
         make_tabs(self.lay, cfg, "record", side=True)
