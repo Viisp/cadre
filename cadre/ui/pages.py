@@ -403,7 +403,7 @@ class RecordPage(QWidget):
         self.meter = MicMeter()
         main.add_row(Row("Micro", "Ta voix pendant l'enregistrement", _pair(self.mic_sel, self.meter), icon="audio"))
 
-        system_sound = Toggle(cfg["rec_system"])
+        self.system_sound = system_sound = Toggle(cfg["rec_system"])
         system_sound.toggled.connect(lambda v: self.cfg.set("rec_system", v))
         main.add_row(Row("Son du PC", "Ce que tu entends sur ton PC (le jeu)", system_sound, icon="audio"))
 
@@ -452,7 +452,7 @@ class RecordPage(QWidget):
         self.ratio.changed.connect(lambda v: self.cfg.set("rec_ratio", v))
         adv.add_row(Row("Forme de la zone", "Pour « Zone » : libre, ou verrouillée", self.ratio))
         from ..recorder import list_outputs
-        outputs = MultiSelect(list_outputs, cfg["rec_outputs"], "Sortie par défaut")
+        self.outputs = outputs = MultiSelect(list_outputs, cfg["rec_outputs"], "Sortie par défaut")
         outputs.changed.connect(lambda v: self.cfg.set("rec_outputs", v))
         adv.add_row(Row("Sorties son", "Une ou plusieurs (ex. Sonar Game + Chat + Media)", outputs))
         self.replay_len = Select([("15 s", 15), ("30 s", 30), ("1 min", 60), ("2 min", 120)], cfg["replay_seconds"], 110)
@@ -487,6 +487,7 @@ class RecordPage(QWidget):
 
     def showEvent(self, e):
         super().showEvent(e)
+        self.sync_sources()
         self.reload_screens()
         self.reload_windows()
         self.reload_cameras()
@@ -512,6 +513,17 @@ class RecordPage(QWidget):
         if self.cfg["replay_on"]:                      # redémarre avec la nouvelle durée
             self.replay_toggled.emit(False)
             self.replay_toggled.emit(True)
+
+    def sync_sources(self):
+        """Sources changées depuis l'aperçu : son du PC, sorties, caméra (le micro est relu par refresh_mics)."""
+        self.system_sound.blockSignals(True)
+        self.system_sound.setChecked(self.cfg["rec_system"])
+        self.system_sound.blockSignals(False)
+        self.outputs.value = list(self.cfg["rec_outputs"])
+        self.outputs._refresh()
+        self.cam_sel.blockSignals(True)
+        self.cam_sel.set_data(self.cfg["cam_device"])
+        self.cam_sel.blockSignals(False)
 
     def set_camera_shown(self, on):
         self.cam_toggle.blockSignals(True)

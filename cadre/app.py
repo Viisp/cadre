@@ -462,6 +462,7 @@ def run():
             st.cam_moved.connect(recorder.move_cam)
             st.gain_changed.connect(on_gain)
             st.closed.connect(lambda: QTimer.singleShot(0, cam_feed_sync))
+            st.sources_changed.connect(on_sources_changed)
             st.place(win.geometry() if win.isVisible() else None)
         state["studio_hidden"] = False
         st.set_camera(cfg["cam_on"])
@@ -473,6 +474,18 @@ def run():
         st.set_source(box or rec_ui["box"] or source_box())
         cam_feed_sync()
         return st
+
+    def on_sources_changed():
+        """Micro, sons du PC ou caméra choisis dans l'aperçu : la page Enregistrer suit, la webcam est rouverte."""
+        feed = state.pop("cam_feed", None)
+        if feed is not None and feed.device_name() != (cfg["cam_device"] or feed.device_name()):
+            feed.stop()
+            feed.deleteLater()
+        elif feed is not None:
+            state["cam_feed"] = feed
+        cam_feed_sync()
+        win.record.sync_sources()
+        load_mics()
 
     def toggle_studio():
         """F6 : cache ou montre l'aperçu, même pendant un jeu en plein écran."""

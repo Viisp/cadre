@@ -19,7 +19,7 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QMenu, QPushButton, Q
 from ..config import log
 from . import icons
 from .theme import C, MONO
-from .widgets import button
+from .widgets import _StickyMenu, button
 
 GRAB_FPS = 30
 CAM_DEFAULT = [0.73, 0.69, 0.25]
@@ -482,6 +482,7 @@ class PreviewWindow(QWidget):
     cam_moved = Signal(float, float)         # pendant l'enregistrement : à envoyer à ffmpeg
     gain_changed = Signal(str, float)        # "@mic" ou nom de sortie, volume effectif
     closed = Signal()
+    sources_changed = Signal()               # micro, sons du PC ou caméra choisis ici
 
     def __init__(self, cfg, hotkey_text="F6"):
         super().__init__(None, Qt.Window)
@@ -520,9 +521,23 @@ class PreviewWindow(QWidget):
         pl.setSpacing(18)
         mix = QVBoxLayout()
         mix.setSpacing(8)
+        heads = QHBoxLayout()
+        heads.setSpacing(8)
         head = QLabel("SON")
         head.setStyleSheet(f"color: {C.t3}; font-size: 10px; font-weight: 700; letter-spacing: 1px;")
-        mix.addWidget(head)
+        self.src_btn = QPushButton("Sources")
+        self.src_btn.setIcon(icons.icon("sliders", C.t2))
+        self.src_btn.setCursor(Qt.PointingHandCursor)
+        self.src_btn.setFocusPolicy(Qt.NoFocus)
+        self.src_btn.setToolTip("Choisir le micro, les sons du PC et la caméra")
+        self.src_btn.setStyleSheet(f"QPushButton {{ background: transparent; border: none; color: {C.t2}; font-size: 11px;"
+                                   f" padding: 2px 4px; }} QPushButton:hover {{ color: {C.t1}; }}"
+                                   f" QPushButton:disabled {{ color: {C.t3}; }}")
+        self.src_btn.clicked.connect(self._sources_menu)
+        heads.addWidget(head)
+        heads.addStretch()
+        heads.addWidget(self.src_btn)
+        mix.addLayout(heads)
         self.mix_box = QVBoxLayout()
         self.mix_box.setSpacing(10)
         mix.addLayout(self.mix_box)
@@ -741,6 +756,70 @@ class PreviewWindow(QWidget):
         else:
             self.gain_changed.emit(k[1], v)
 
+    def _sources_menu(self):
+        """Les sources, comme dans OBS, sans passer par les réglages : un micro, une ou plusieurs sorties son, la caméra.
+        Fixées pendant l'enregistrement (ffmpeg les a déjà ouvertes)."""
+        from ..recorder import list_outputs, mics
+        from .camera import cameras
+        cfg = self.cfg
+        m = _StickyMenu(self)
+        m.setMinimumWidth(320)
+        m.addSection("Micro")
+        mic_names = mics()
+        for name in [""] + list(dict.fromkeys(mic_names + ([cfg["rec_mic"]] if cfg["rec_mic"] else []))):
+            a = m.addAction(name.replace("SteelSeries ", "") if name else "Aucun")
+            a.setToolTip(name)
+            a.setCheckable(True)
+            a.setChecked(cfg["rec_mic"] == name)
+            a.triggered.connect(lambda _=False, n=name: self._set_source("rec_mic", n, m))
+        m.addSection("Son du PC")
+        outs = list_outputs()
+        off = m.addAction("Aucun")
+        off.setCheckable(True)
+        off.setChecked(not cfg["rec_system"])
+        off.triggered.connect(lambda: self._set_outputs(None, m))
+        default = m.addAction("Sortie par défaut de Windows")
+        default.setCheckable(True)
+        default.setChecked(cfg["rec_system"] and not cfg["rec_outputs"])
+        default.triggered.connect(lambda: self._set_outputs([], m))
+        for name in list(dict.fromkeys(outs + cfg["rec_outputs"])):
+            a = m.addAction(short_name(name))
+            a.setToolTip(name)
+            a.setCheckable(True)
+            a.setChecked(cfg["rec_system"] and name in cfg["rec_outputs"])
+            a.toggled.connect(lambda on, n=name: self._toggle_output(n, on, m))
+        m.addSection("Caméra")
+        for name in [""] + cameras():
+            a = m.addAction(name or "Automatique")
+            a.setCheckable(True)
+            a.setChecked(cfg["cam_device"] == name)
+            a.triggered.connect(lambda _=False, n=name: self._set_source("cam_device", n, m))
+        m.exec(self.src_btn.mapToGlobal(self.src_btn.rect().bottomLeft()))
+
+    def _set_source(self, key, value, menu):
+        self.cfg.set(key, value)
+        menu.close()
+        self._sources_changed()
+
+    def _set_outputs(self, outputs, menu):
+        if outputs is None:
+            self.cfg.set("rec_system", False)
+        else:
+            self.cfg.set("rec_system", True)
+            self.cfg.set("rec_outputs", outputs)
+        menu.close()
+        self._sources_changed()
+
+    def _toggle_output(self, name, on, _menu):
+        outs = [o for o in self.cfg["rec_outputs"] if o != name] + ([name] if on else [])
+        self.cfg.set("rec_outputs", outs)
+        self.cfg.set("rec_system", True)
+        self._sources_changed()
+
+    def _sources_changed(self):
+        self._build_mixer()
+        self.sources_changed.emit()
+
     def _menu(self, gpos):
         m = QMenu(self)
         acts = {}
@@ -797,6 +876,8 @@ class PreviewWindow(QWidget):
         self.trash.show()
         self.trash.setEnabled(True)
         self.cam_btn.setEnabled(False)
+        self.src_btn.setEnabled(False)
+        self.src_btn.setToolTip("Les sources se changent avant l'enregistrement")
         self.dot.setStyleSheet(f"color: {C.accent}; font-size: 11px;")
         self.state.setText("Enregistrement")
         self.canvas.update()
@@ -822,6 +903,8 @@ class PreviewWindow(QWidget):
         self.rec_btn.setEnabled(True)
         self.trash.hide()
         self.cam_btn.setEnabled(True)
+        self.src_btn.setEnabled(True)
+        self.src_btn.setToolTip("Choisir le micro, les sons du PC et la caméra")
         self.dot.setStyleSheet(f"color: {C.t3}; font-size: 11px;")
         self.dot.setVisible(True)
         self.state.setText("Prêt")
