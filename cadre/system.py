@@ -18,6 +18,17 @@ def autostart_enabled():
         return False
 
 
+def autostart_command():
+    """Commande inscrite au démarrage de Windows, ou None."""
+    import winreg
+
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
+            return winreg.QueryValueEx(k, RUN_NAME)[0]
+    except OSError:
+        return None
+
+
 def set_autostart(enabled, command):
     import winreg
 

@@ -522,12 +522,21 @@ def run():
             tray.showMessage("Cadre reste actif", f"{hotkey_text()} : capturer.  {rec_hotkey_text()} : enregistrer l'écran.",
                              QSystemTrayIcon.Information, 5000)
 
-    def set_boot(on):
+    def boot_command():
         if getattr(sys, "frozen", False):
-            command = f'"{sys.executable}" --hidden'
-        else:
-            command = f'"{Path(sys.executable).with_name("pythonw.exe")}" "{ROOT / "main.py"}" --hidden'
-        system.set_autostart(on, command)
+            return f'"{sys.executable}" --hidden'
+        return f'"{Path(sys.executable).with_name("pythonw.exe")}" "{ROOT / "main.py"}" --hidden'
+
+    def set_boot(on):
+        system.set_autostart(on, boot_command())
+
+    # l'app a pu être déplacée (C → D:\Apps) : l'entrée de démarrage garderait l'ancien chemin et Windows
+    # ne lancerait plus rien. On la remet sur l'exe actuel à chaque lancement de la version installée.
+    if getattr(sys, "frozen", False):
+        saved = system.autostart_command()
+        if saved is not None and saved != boot_command():
+            log(f"démarrage de Windows : chemin corrigé ({saved} → {boot_command()})")
+            set_boot(True)
 
     def quit_app():
         win.quitting = True
