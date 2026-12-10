@@ -1,5 +1,5 @@
 """Aperçu pendant l'enregistrement : une fenêtre (à la place de celle de Cadre, puis là où on l'a déplacée) qui montre ce qui est
-enregistré (jeu, caméra, annotations) une dizaine de fois par seconde, avec le chrono, le micro et le bouton Arrêter.
+enregistré (jeu, caméra, annotations) 20 à 30 fois par seconde, avec le chrono, le micro et le bouton Arrêter.
 Elle n'apparaît jamais dans la vidéo (SetWindowDisplayAffinity), donc pas d'effet miroir.
 
 L'image est lue par GDI dans un fil à part : rien ne passe par l'encodeur, l'enregistrement en 60 i/s n'est pas ralenti."""
@@ -17,8 +17,9 @@ from .theme import C
 from .wave import Wave
 from .widgets import button
 
-FPS = 10
-MAX_W = 960          # l'image est réduite à cette largeur avant d'arriver à l'écran
+FPS = 30             # aperçu envoyé par ffmpeg (avec la caméra)
+GRAB_FPS = 20        # sans caméra : lecture directe de l'écran, plus coûteuse
+MAX_W = 1280         # l'image est réduite à cette largeur avant d'arriver à l'écran
 
 _gdi = ctypes.windll.gdi32
 _user = ctypes.windll.user32
@@ -88,7 +89,7 @@ class Grabber(QObject):
                 elif not warned:
                     warned = True
                     log(f"aperçu : BitBlt refusé ({ctypes.GetLastError()}) pour {self.box}")
-                self._stop.wait(max(0.0, 1 / FPS - (time.perf_counter() - t0)))
+                self._stop.wait(max(0.0, 1 / GRAB_FPS - (time.perf_counter() - t0)))
         except Exception as e:                          # sinon le fil meurt sans rien dire et l'aperçu reste vide
             log(f"aperçu : erreur {e!r}")
         finally:
@@ -166,7 +167,7 @@ class PreviewWindow(QWidget):
         if self.recorder:
             self.screen_view.ratio = self.recorder.preview[0] / self.recorder.preview[1]
             self.pull = QTimer(self)
-            self.pull.setInterval(1000 // FPS)
+            self.pull.setInterval(15)                 # prend chaque nouvelle image dès qu'elle arrive
             self.pull.timeout.connect(self._pull)
         else:
             self.grabber = Grabber(*box)

@@ -329,8 +329,8 @@ def build_command(ff, enc, fps, cursor, x, y, w, h, path, mic=None, mic_gain=1.0
                  f"pad={cw + 6}:{ch + 6}:3:3:white,format=bgra[cam]",
                  f"[scr][cam]overlay=x={round(w * fx)}:y={round(h * fy)}:eof_action=repeat:repeatlast=1{tail}"
                  + ("[v]" if not preview else
-                    # aperçu (comme OBS) : l'image finale, caméra comprise, 10 fois par seconde en petit, lue par Cadre
-                    f",split=2[v][p];[p]fps={PREVIEW_FPS},scale={preview[0]}:{preview[1]}:flags=fast_bilinear,format=bgra[pv]")]
+                    # aperçu (comme OBS) : l'image finale, caméra comprise, 30 fois par seconde en 1280 px, lue par Cadre
+                    f",split=2[v][p];[p]fps={PREVIEW_FPS},scale={preview[0]}:{preview[1]}:flags=bilinear,format=bgra[pv]")]
     graphs = [";".join(parts)]                           # l'image seule dans son graphe : elle démarre sans attendre le son
     maps = ["-map", "[v]"]
     if inputs:
@@ -356,10 +356,10 @@ def build_command(ff, enc, fps, cursor, x, y, w, h, path, mic=None, mic_gain=1.0
     return cmd + [a for g in graphs for a in ("-filter_complex", g)] + [*maps, *vca, "-g", str(fps * 2), *tail, *extra]
 
 
-PREVIEW_FPS = 10
+PREVIEW_FPS = 30
 
 
-def preview_size(w, h, max_h, width=640):
+def preview_size(w, h, max_h, width=1280):
     """Taille de l'image d'aperçu envoyée par ffmpeg (largeur fixe, hauteur paire)."""
     size = scaled_size(w, h, max_h) or (w, h)
     return width, max(2, round(width * size[1] / size[0]) // 2 * 2)
