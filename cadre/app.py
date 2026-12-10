@@ -394,6 +394,8 @@ def run():
             state["camera"] = None
             cam.closed.disconnect()
             cam.close()
+        if not win.quitting:
+            cfg.set("cam_on", bool(on))                  # la caméra revient toute seule au prochain lancement
         cam_act.blockSignals(True)
         cam_act.setChecked(bool(on))
         cam_act.blockSignals(False)
@@ -633,7 +635,9 @@ def run():
     if not register(replay_hotkey, cfg["replay_hotkey_vk"], cfg["replay_hotkey_mods"], quiet=True):
         win.settings.replay_hotkey_result(False, replay_text())
     replay_act.setText(f"Enregistrer le replay  ({replay_text()})")
-    QTimer.singleShot(6000, start_replay)            # après le démarrage de Windows : micro et écrans prêts
+    QTimer.singleShot(6000, start_replay)
+    if cfg["cam_on"]:
+        QTimer.singleShot(2000, lambda: set_camera(True))            # après le démarrage de Windows : micro et écrans prêts
     # mise à jour de Cadre : jamais pendant un film, une capture ou une annotation (autre fenêtre ouverte)
     def busy():
         return recorder.active or state["overlay"] is not None or any(

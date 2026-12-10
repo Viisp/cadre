@@ -76,13 +76,21 @@ class Grabber(QObject):
             return
         old = _gdi.SelectObject(mem, bmp)
         tw = min(MAX_W, w)
+        warned = False
+        log(f"aperçu : lecture de l'écran {self.box}")
         try:
             while not self._stop.is_set():
                 t0 = time.perf_counter()
                 if _gdi.BitBlt(mem, 0, 0, w, h, screen, x, y, SRCCOPY):
-                    raw = QImage(bits.value, w, h, w * 4, QImage.Format_RGB32)
-                    self.frame.emit(raw.scaledToWidth(tw, Qt.SmoothTransformation) if tw < w else raw.copy())   # copie : le tampon GDI reste ici
+                    data = ctypes.string_at(bits.value, w * h * 4)     # PySide6 veut des octets, pas une adresse
+                    raw = QImage(data, w, h, w * 4, QImage.Format_RGB32)
+                    self.frame.emit(raw.scaledToWidth(tw, Qt.SmoothTransformation) if tw < w else raw.copy())
+                elif not warned:
+                    warned = True
+                    log(f"aperçu : BitBlt refusé ({ctypes.GetLastError()}) pour {self.box}")
                 self._stop.wait(max(0.0, 1 / FPS - (time.perf_counter() - t0)))
+        except Exception as e:                          # sinon le fil meurt sans rien dire et l'aperçu reste vide
+            log(f"aperçu : erreur {e!r}")
         finally:
             _gdi.SelectObject(mem, old)
             _gdi.DeleteObject(bmp)
