@@ -19,7 +19,7 @@ from .hotkey import Hotkey, label_for
 from . import sounds
 from .hotkey import refusal_reason
 from .replay import Replay
-from .recorder import Recorder, detect_dda, detect_encoder, ffmpeg_path, find_mic, list_cameras, mics
+from .recorder import Recorder, detect_dda, detect_encoder, ffmpeg_path, find_mic, list_cameras, mics, pick_camera
 from .screens import grab_desktop, screen_list, window_rects
 from .ui.overlay import Overlay
 from .ui.live import bring_to_front, open_live
@@ -237,7 +237,7 @@ def run():
                 feed.deleteLater()
             names = state.get("dshow_cams") or list_cameras()
             if names:
-                name = desc if desc in names else next((n for n in names if desc and desc.lower() in n.lower()), names[0])
+                name = pick_camera(names, desc)
                 fx, fy, fw = (cfg["cam_frac"] if len(cfg["cam_frac"]) == 3 else [0.73, 0.69, 0.25])
                 fh = min(1.0, fw * (w / max(1, h)) / ratio)
                 fx, fy = min(max(0.0, fx), 1 - fw), min(max(0.0, fy), 1 - fh)

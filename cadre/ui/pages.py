@@ -407,7 +407,7 @@ class RecordPage(QWidget):
         system_sound.toggled.connect(lambda v: self.cfg.set("rec_system", v))
         main.add_row(Row("Son du PC", "Ce que tu entends sur ton PC (le jeu)", system_sound, icon="audio"))
 
-        self.cam_sel = Select([("Première trouvée", "")] + ([(cfg["cam_device"], cfg["cam_device"])] if cfg["cam_device"] else []),
+        self.cam_sel = Select([("Automatique", "")] + ([(cfg["cam_device"], cfg["cam_device"])] if cfg["cam_device"] else []),
                               cfg["cam_device"], 230)
         self.cam_sel.currentIndexChanged.connect(lambda _: self.cfg.set("cam_device", self.cam_sel.currentData() or ""))
         self.cam_toggle = Toggle(False)
@@ -524,7 +524,7 @@ class RecordPage(QWidget):
         names = cameras()
         self.cam_sel.blockSignals(True)
         self.cam_sel.clear()
-        self.cam_sel.addItem("Première trouvée", "")
+        self.cam_sel.addItem("Automatique", "")
         for n in names:
             self.cam_sel.addItem(n, n)
         if saved and saved not in names:

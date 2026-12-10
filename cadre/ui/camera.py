@@ -34,9 +34,10 @@ class CameraFeed(QObject):
         except ImportError as e:
             self.error = f"Caméra indisponible ({e.name})"
             return
+        from ..recorder import pick_camera
         devs = QMediaDevices.videoInputs()
-        want = cfg["cam_device"]
-        dev = next((d for d in devs if d.description() == want), None) or (devs[0] if devs else None)
+        name = pick_camera([d.description() for d in devs], cfg["cam_device"])
+        dev = next((d for d in devs if d.description() == name), None)
         if dev is None:
             self.error = "Aucune caméra trouvée"
             return

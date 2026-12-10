@@ -253,6 +253,19 @@ def list_cameras():
     return list(dict.fromkeys(re.findall(r'"([^"]+)"\s+\(video\)', r.stderr)))
 
 
+def pick_camera(names, want=""):
+    """La caméra voulue si elle est là ; sinon la première vraie webcam, pas une caméra virtuelle (OBS, Elgato Virtual…),
+    qui n'envoie souvent rien."""
+    if not names:
+        return None
+    if want:
+        hit = next((n for n in names if n == want), None) or \
+            next((n for n in names if want.lower() in n.lower() or n.lower() in want.lower()), None)
+        if hit:
+            return hit
+    return next((n for n in names if "virtual" not in n.lower()), names[0])
+
+
 def mics(refresh=False):
     """Micros disponibles, lus une fois puis gardés en mémoire."""
     if refresh or _mics["list"] is None:
@@ -648,7 +661,10 @@ class Recorder(QObject):
         self.cam = None                 # caméra incrustée par ffmpeg : (nom, x, y, l, h) en fractions de l'image
         self.preview_width = 0          # largeur voulue par la fenêtre d'aperçu (0 : pas d'aperçu envoyé par ffmpeg)
         self.preview = None             # (l, h, i/s) de l'image d'aperçu que ffmpeg envoie
-        self._cmd_lock = threading.Lock()
+        self._cmd_lock = threading.Lock()                # écriture sur l'entrée de ffmpeg (ordres, q)
+        self._cmd_cv = threading.Condition()
+        self._cmds = {}                 # ordres en attente : (filtre, ordre) → valeur, seule la dernière compte
+        self._acked = threading.Event()
         self._size = (0, 0)             # taille capturée (avant réduction) : repère des ordres envoyés à la caméra
         self.window = None              # fenêtre seule (hwnd), sinon l'écran ou une zone
         self.segments = None            # replay : dossier où ffmpeg écrit en boucle des morceaux de 2 s (sinon un MP4)
@@ -711,6 +727,8 @@ class Recorder(QObject):
                                      stdout=subprocess.PIPE if self.preview else subprocess.DEVNULL)
         if self.preview:
             threading.Thread(target=self._read_preview, args=(self.proc, self.preview), daemon=True).start()
+        self._cmds.clear()
+        threading.Thread(target=self._send_loop, args=(self.proc,), daemon=True).start()
         if not _bind_to_app(self.proc):
             log("ffmpeg n'a pas pu être lié à Cadre (objet tâche)")
         self.path, self.t0, self.active = path, None, True
@@ -730,6 +748,8 @@ class Recorder(QObject):
             if self.t0 is None and "Press [q]" in line and proc is self.proc:
                 self.t0 = time.time()
                 log(f"ffmpeg prêt en {self.t0 - self._launched:.2f} s")
+            elif "Enter command" in line:
+                self._acked.set()                        # ffmpeg a pris l'ordre : le suivant peut partir
             elif line.startswith(("[error]", "[fatal]", "[panic]")):
                 self._stderr.append(line.split("]", 1)[1].strip())
 
@@ -750,16 +770,34 @@ class Recorder(QObject):
 
     # ---------- ordres envoyés à ffmpeg pendant l'enregistrement ----------
     def send(self, target, command, arg):
-        """Touche « C » de ffmpeg : ordre à un filtre nommé, appliqué à l'image ou au son suivant (ffmpeg lit une touche
-        toutes les 0,05 s, -stats_period)."""
+        """Touche « C » de ffmpeg : ordre à un filtre nommé, appliqué à l'image ou au son suivant.
+        ffmpeg ne lit qu'une touche toutes les 0,1 s : envoyés d'un coup, les ordres faisaient la queue (mesuré : la coupure
+        du micro arrivait 2,5 s en retard derrière un glisser de caméra). Ils attendent donc ici, un seul à la fois chez
+        ffmpeg, seule la dernière valeur de chaque sorte compte, et le son passe avant l'image."""
         if not self.active or self.proc is None:
             return
-        with self._cmd_lock:
-            try:
-                self.proc.stdin.write(f"C{target} -1 {command} {arg}\n".encode())
-                self.proc.stdin.flush()
-            except OSError:
-                pass
+        with self._cmd_cv:
+            self._cmds[(target, command)] = arg
+            self._cmd_cv.notify()
+
+    def _send_loop(self, proc):
+        while True:
+            with self._cmd_cv:
+                while not self._cmds and self.active and proc is self.proc:
+                    self._cmd_cv.wait(0.5)
+                if not self.active or proc is not self.proc:
+                    self._cmds.clear()
+                    return
+                key = next((k for k in self._cmds if k[0].startswith("volume")), next(iter(self._cmds)))
+                arg = self._cmds.pop(key)
+                self._acked.clear()
+            with self._cmd_lock:
+                try:
+                    proc.stdin.write(f"C{key[0]} -1 {key[1]} {arg}\n".encode())
+                    proc.stdin.flush()
+                except OSError:
+                    return
+            self._acked.wait(0.4)
 
     def move_cam(self, fx, fy):
         """Déplace la caméra incrustée (fractions de l'image capturée)."""
@@ -801,11 +839,12 @@ class Recorder(QObject):
             loop.close()                                 # fin du flux audio, puis arrêt propre de ffmpeg
 
         def finish():
-            try:
-                proc.stdin.write(b"q\n")
-                proc.stdin.flush()
-            except OSError:
-                pass
+            with self._cmd_lock:
+                try:
+                    proc.stdin.write(b"q\n")
+                    proc.stdin.flush()
+                except OSError:
+                    pass
             try:
                 proc.wait(timeout=10)
             except subprocess.TimeoutExpired:
