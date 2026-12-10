@@ -251,16 +251,6 @@ class Preview(QWidget):
             kx, ky = self.image.width() / sw, self.image.height() / sh
             for (x, y, w, h), r in zip(self.split_boxes(), (cam_r, game_r)):
                 p.drawImage(r, self.image, QRectF(x * kx, y * ky, w * kx, h * ky))
-        if self.underMouse() and not self._drag:
-            p.setPen(QColor(255, 255, 255, 200))
-            f = p.font()
-            f.setPointSizeF(8.5)
-            p.setFont(f)
-            for r, txt in ((cam_r, "Caméra : glisse pour cadrer, molette pour zoomer"),
-                           (game_r, "Jeu : glisse pour cadrer, molette pour zoomer")):
-                band = QRectF(r.x(), r.bottom() - 22, r.width(), 22)
-                p.fillRect(band, QColor(0, 0, 0, 150))
-                p.drawText(band, Qt.AlignCenter, txt)
 
     def _split_zone(self, pos):
         rect = self._split_frame()
