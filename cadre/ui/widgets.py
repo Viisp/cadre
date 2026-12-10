@@ -472,6 +472,7 @@ def make_folds(lay, cfg, keep_open=()):
             apply(st[name])
 
         head.clicked.connect(flip)
+        box.reveal_tab = lambda box=box, flip=flip: None if box.isVisible() else flip()     # Ctrl + K ouvre la section
         apply(state.get(name, name in keep_open))
 
 

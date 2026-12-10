@@ -82,6 +82,8 @@ class Config:
             if self.data["folder"] == OLD_FOLDER:
                 self.data["folder"] = FOLDER
             self.data["config_version"] = 3
+        # réglés une fois pour toutes (page Enregistrer simplifiée, 10 déc. 2026) : plus de choix dans l'app
+        self.data.update(rec_codec="h264", rec_audio_kbps=160, rec_hint="dot", rec_sounds=True)
 
     def __getitem__(self, key):
         return self.data[key]

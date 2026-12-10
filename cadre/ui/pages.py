@@ -2,8 +2,8 @@
 import os
 import time
 
-from PySide6.QtCore import QFile, QMimeData, QThreadPool, QUrl, Qt, Signal
-from PySide6.QtGui import QGuiApplication, QImage, QPixmap
+from PySide6.QtCore import QFile, QMimeData, QThreadPool, QTimer, QUrl, Qt, Signal
+from PySide6.QtGui import QColor, QGuiApplication, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import (QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea,
                                QVBoxLayout, QWidget)
 
@@ -308,110 +308,176 @@ class HotkeyButton(GlassButton):
         self.chosen.emit(vk, mods)
 
 
+class MicMeter(QWidget):
+    """Petit niveau du micro à côté de la liste : 6 barres, pour voir tout de suite que le micro marche."""
+
+    BARS = 6
+
+    def __init__(self):
+        super().__init__()
+        self.setFixedSize(self.BARS * 7, 18)
+        self.mic = None
+        self.value = 0.0
+        self.timer = QTimer(self)
+        self.timer.setInterval(80)
+        self.timer.timeout.connect(self._tick)
+
+    def open(self, name):
+        from .wave import MicLevel
+        self.close()
+        if name:
+            try:
+                self.mic = MicLevel(name)
+            except Exception:
+                self.mic = None
+            self.timer.start()
+
+    def close(self):
+        self.timer.stop()
+        if self.mic:
+            self.mic.close()
+            self.mic = None
+        self.value = 0.0
+        self.update()
+
+    def _tick(self):
+        self.value = self.mic.read() if self.mic else 0.0
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        lit = round(self.value * self.BARS)
+        for i in range(self.BARS):
+            p.fillRect(i * 7, 2, 5, self.height() - 4, QColor(C.accent if i < lit else C.line2))
+
+
+def _pair(*widgets):
+    """Plusieurs contrôles côte à côte, à droite d'une ligne."""
+    box = QWidget()
+    h = QHBoxLayout(box)
+    h.setContentsMargins(0, 0, 0, 0)
+    h.setSpacing(10)
+    for w in widgets:
+        h.addWidget(w, 0, Qt.AlignVCenter)
+    return box
+
+
 class RecordPage(QWidget):
-    """Page « Enregistrer l'écran » : que filmer (un écran, tous, une zone) et au quel format."""
+    """Page « Enregistrer l'écran », comme le mode simple d'OBS : 5 lignes, le reste replié dans « Avancé »."""
 
     start_requested = Signal()
     refresh_mics = Signal()
     camera_toggled = Signal(bool)
     replay_toggled = Signal(bool)
-    TARGETS = [("screen", "Écran"), ("all", "Tous"), ("window", "Fenêtre"), ("zone", "Zone")]
+    TARGETS = [("screen", "Écran"), ("window", "Fenêtre"), ("zone", "Zone")]     # « Tous les écrans » est dans la liste des écrans
     RATIOS = [("free", "Libre"), ("16:9", "16:9"), ("9:16", "9:16"), ("4:3", "4:3"), ("1:1", "1:1")]
 
     def __init__(self, cfg):
         super().__init__()
         self.cfg = cfg
+        self.keycap = KeyCap(cfg["rec_hotkey_label"].replace("Maj", "Shift"))
+        self.keycap.setToolTip("Démarre, puis arrête. Se change dans Réglages")
         self.go = button("Démarrer", "primary", icon="record")
         self.go.clicked.connect(self.start_requested.emit)
         w, self.lay, _ = page("Enregistrer l'écran",
-                              "Filme un écran, une fenêtre (un jeu par exemple) ou une zone.", self.go)
+                              "Filme un écran, une fenêtre (un jeu par exemple) ou une zone.", _pair(self.keycap, self.go))
         QVBoxLayout(self).addWidget(w)
         self.layout().setContentsMargins(0, 0, 0, 0)
 
-        self.lay.addWidget(label("Que filmer ?", "h2"))
-        c1 = Card()
-        self.target = Segmented(self.TARGETS, cfg["rec_target"],
-                                {"screen": "Un écran entier", "all": "Tous tes écrans côte à côte",
-                                 "window": "Seulement une fenêtre, même si tu vas sur le bureau",
+        main = Card()
+        target = "screen" if cfg["rec_target"] == "all" else cfg["rec_target"]
+        self.target = Segmented(self.TARGETS, target,
+                                {"screen": "Un écran entier, ou tous", "window": "Seulement une fenêtre, même si tu vas sur le bureau",
                                  "zone": "Un rectangle que tu dessines"})
         self.target.changed.connect(self._set_target)
-        c1.add_row(Row("Source", "Ce qui sera filmé", self.target, icon="scan"))
-        self.keycap = KeyCap(cfg["rec_hotkey_label"].replace("Maj", "Shift"))
-        c1.add_row(Row("Raccourci d'enregistrement", "Démarre, puis arrête. La barre n'est jamais filmée", self.keycap,
-                       icon="keyboard"))
-        self.lay.addWidget(c1)
-
-        self.screen_card = Card()
-        self.screen_sel = Select([], None, 300)
-        self.screen_sel.currentIndexChanged.connect(lambda _: self.cfg.set("rec_screen", max(0, self.screen_sel.currentIndex())))
-        self.screen_card.add_row(Row("Écran", "Celui qui sera filmé en entier", self.screen_sel, icon="video"))
-        self.lay.addWidget(self.screen_card)
-
-        self.window_card = Card()
-        self.window_sel = Select([], None, 330)
+        self.screen_sel = Select([], None, 230)
+        self.screen_sel.currentIndexChanged.connect(self._screen_chosen)
+        self.window_sel = Select([], None, 230)
         self.window_sel.currentIndexChanged.connect(self._window_chosen)
-        self.window_card.add_row(Row("Fenêtre", "Seulement elle est filmée, même si tu vas sur le bureau (comme la capture "
-                                     "de jeu d'OBS)", self.window_sel, icon="video"))
-        self.lay.addWidget(self.window_card)
+        main.add_row(Row("Quoi", "Ce qui sera filmé", _pair(self.target, self.screen_sel, self.window_sel), icon="scan"))
 
-        self.zone_card = Card()
-        self.ratio = Segmented(self.RATIOS, cfg["rec_ratio"])
-        self.ratio.changed.connect(lambda v: self.cfg.set("rec_ratio", v))
-        self.zone_card.add_row(Row("Format", "La forme de la zone : libre, ou verrouillée", self.ratio, icon="rect"))
-        self.lay.addWidget(self.zone_card)
-
-        self.lay.addWidget(label("Son", "h2"))
-        c_audio = Card()
         # le micro choisi est affiché tout de suite : la vraie liste arrive quelques secondes plus tard (set_mics)
-        self.mic_sel = Select([("Aucun micro", "")] + ([(cfg["rec_mic"], cfg["rec_mic"])] if cfg["rec_mic"] else []), cfg["rec_mic"], 330)
-        self.mic_sel.currentIndexChanged.connect(lambda _: self.cfg.set("rec_mic", self.mic_sel.currentData() or ""))
-        c_audio.add_row(Row("Micro", "Ta voix pendant l'enregistrement", self.mic_sel, icon="audio"))
-        self.mic_gain = Select([("50 %", 0.5), ("100 %", 1.0), ("150 %", 1.5), ("200 %", 2.0)], cfg["rec_mic_gain"], 110)
-        self.mic_gain.currentIndexChanged.connect(lambda _: self.cfg.set("rec_mic_gain", self.mic_gain.currentData()))
-        c_audio.add_row(Row("Volume du micro", "Monte-le si ta voix est trop faible", self.mic_gain))
+        self.mic_sel = Select([("Aucun micro", "")] + ([(cfg["rec_mic"], cfg["rec_mic"])] if cfg["rec_mic"] else []), cfg["rec_mic"], 300)
+        self.mic_sel.currentIndexChanged.connect(self._mic_chosen)
+        self.meter = MicMeter()
+        main.add_row(Row("Micro", "Ta voix pendant l'enregistrement", _pair(self.mic_sel, self.meter), icon="audio"))
+
         system_sound = Toggle(cfg["rec_system"])
         system_sound.toggled.connect(lambda v: self.cfg.set("rec_system", v))
-        c_audio.add_row(Row("Son de l'ordinateur", "Ce que tu entends sur ton PC", system_sound, icon="audio"))
+        main.add_row(Row("Son du PC", "Ce que tu entends sur ton PC (le jeu)", system_sound, icon="audio"))
+
+        self.cam_sel = Select([("Première trouvée", "")] + ([(cfg["cam_device"], cfg["cam_device"])] if cfg["cam_device"] else []),
+                              cfg["cam_device"], 230)
+        self.cam_sel.currentIndexChanged.connect(lambda _: self.cfg.set("cam_device", self.cam_sel.currentData() or ""))
+        self.cam_toggle = Toggle(False)
+        self.cam_toggle.toggled.connect(self.camera_toggled.emit)
+        main.add_row(Row("Caméra", "Place-la avant d'enregistrer : elle sera dans la vidéo et l'aperçu",
+                         _pair(self.cam_sel, self.cam_toggle), icon="video"))
+
+        self.replay_info = QLabel()
+        self.replay_info.setObjectName("faint")
+        self.replay_keycap = KeyCap(cfg["replay_hotkey_label"].replace("Maj", "Shift"))
+        self.replay_toggle = Toggle(cfg["replay_on"])
+        self.replay_toggle.toggled.connect(lambda v: (self.cfg.set("replay_on", v), self.replay_toggled.emit(v)))
+        main.add_row(Row("Replay", "Garde les dernières secondes même sans enregistrer",
+                         _pair(self.replay_info, self.replay_keycap, self.replay_toggle), icon="record"))
+        self.lay.addWidget(main)
+        self.lay.addSpacing(4)
+
+        # ---------- Avancé (replié) ----------
+        self.lay.addWidget(label("Avancé", "h2"))
+        adv = Card()
+        fps = Segmented([("30", "30"), ("60", "60"), ("120", "120")], str(cfg["fps"]),
+                        {"30": "Pour un écran qui bouge peu", "60": "Fluide, bien pour les jeux", "120": "Très fluide, plus lourd"})
+        fps.changed.connect(lambda v: cfg.set("fps", int(v)))
+        adv.add_row(Row("Images par seconde", "Plus il y en a, plus c'est fluide", fps))
+        size = Segmented([("0", "Écran"), ("1080", "1080p"), ("720", "720p")], str(cfg["rec_height"]),
+                         {"0": "La taille de ton écran", "1080": "Plus léger à partager", "720": "Encore plus léger"})
+        size.changed.connect(lambda v: cfg.set("rec_height", int(v)))
+        adv.add_row(Row("Taille de la vidéo", "Plus petite : fichier plus léger", size))
+        quality = Segmented([("light", "Légère"), ("normal", "Normale"), ("high", "Haute"), ("max", "Max")], cfg["rec_quality"],
+                            {"light": "Petit fichier, un peu moins net", "normal": "Le bon équilibre",
+                             "high": "Plus net, fichier plus gros", "max": "Le plus net, très gros fichier"})
+        quality.changed.connect(lambda v: cfg.set("rec_quality", v))
+        adv.add_row(Row("Qualité de l'image", "Plus haute : plus net, fichier plus gros", quality))
+        vfmt = Segmented([("mp4", "MP4"), ("mkv", "MKV")], cfg["rec_container"],
+                         {"mp4": "Se lit partout", "mkv": "Comme OBS : rien n'est perdu si le PC plante"})
+        vfmt.changed.connect(lambda v: cfg.set("rec_container", v))
+        adv.add_row(Row("Format du fichier", "MP4 se lit partout", vfmt))
+        self.ratio = Segmented(self.RATIOS, cfg["rec_ratio"])
+        self.ratio.changed.connect(lambda v: self.cfg.set("rec_ratio", v))
+        adv.add_row(Row("Forme de la zone", "Pour « Zone » : libre, ou verrouillée", self.ratio))
+        self.mic_gain = Select([("50 %", 0.5), ("100 %", 1.0), ("150 %", 1.5), ("200 %", 2.0)], cfg["rec_mic_gain"], 110)
+        self.mic_gain.currentIndexChanged.connect(lambda _: self.cfg.set("rec_mic_gain", self.mic_gain.currentData()))
+        adv.add_row(Row("Volume du micro", "Monte-le si ta voix est trop faible", self.mic_gain))
         from ..recorder import list_outputs
         outputs = MultiSelect(list_outputs, cfg["rec_outputs"], "Sortie par défaut")
         outputs.changed.connect(lambda v: self.cfg.set("rec_outputs", v))
-        c_audio.add_row(Row("Sorties son", "Une ou plusieurs (ex. Sonar Game + Chat + Media)", outputs))
+        adv.add_row(Row("Sorties son", "Une ou plusieurs (ex. Sonar Game + Chat + Media)", outputs))
         self.sys_gain = Select([("50 %", 0.5), ("75 %", 0.75), ("100 %", 1.0)], cfg["rec_sys_gain"], 110)
         self.sys_gain.currentIndexChanged.connect(lambda _: self.cfg.set("rec_sys_gain", self.sys_gain.currentData()))
-        c_audio.add_row(Row("Volume du son de l'ordinateur", "Baisse-le pour que ta voix reste bien audible", self.sys_gain))
-        self.lay.addWidget(c_audio)
-        self.lay.addWidget(label("Replay", "h2"))
-        c_rep = Card()
-        self.replay_toggle = Toggle(cfg["replay_on"])
-        self.replay_toggle.toggled.connect(lambda v: (self.cfg.set("replay_on", v), self.replay_toggled.emit(v)))
-        c_rep.add_row(Row("Replay en continu", "Garde les dernières secondes même sans enregistrer", self.replay_toggle,
-                          icon="record"))
+        adv.add_row(Row("Volume du son du PC", "Baisse-le pour que ta voix reste bien audible", self.sys_gain))
         self.replay_len = Select([("15 s", 15), ("30 s", 30), ("1 min", 60), ("2 min", 120)], cfg["replay_seconds"], 110)
         self.replay_len.currentIndexChanged.connect(self._replay_len)
-        c_rep.add_row(Row("Durée gardée", "Ce que contient la vidéo du replay", self.replay_len))
-        self.replay_keycap = KeyCap(cfg["replay_hotkey_label"].replace("Maj", "Shift"))
-        c_rep.add_row(Row("Raccourci du replay", "Garde les dernières secondes. Se change dans Réglages", self.replay_keycap,
-                          icon="keyboard"))
-        self.lay.addWidget(c_rep)
-
-        self.lay.addWidget(label("Caméra", "h2"))
-        c_cam = Card()
-        self.cam_sel = Select([("Première trouvée", "")] + ([(cfg["cam_device"], cfg["cam_device"])] if cfg["cam_device"] else []),
-                              cfg["cam_device"], 330)
-        self.cam_sel.currentIndexChanged.connect(lambda _: self.cfg.set("cam_device", self.cam_sel.currentData() or ""))
-        c_cam.add_row(Row("Caméra", "Ta webcam, si tu veux te filmer en plus de l'écran", self.cam_sel, icon="video"))
-        self.cam_toggle = Toggle(False)
-        self.cam_toggle.toggled.connect(self.camera_toggled.emit)
-        c_cam.add_row(Row("Afficher la caméra", "Place-la avant d'enregistrer. Pendant l'enregistrement elle quitte l'écran : elle est dans la vidéo et l'aperçu",
-                          self.cam_toggle))
+        adv.add_row(Row("Durée du replay", "Ce que contient la vidéo du replay", self.replay_len))
         steps = [-300, -200, -100, -50, 0, 50, 100, 200, 300]
         delay = Select([(("Aucun" if v == 0 else f"{v:+d} ms".replace("-", "−")), v) for v in steps],
                        cfg["cam_delay"] if cfg["cam_delay"] in steps else 0, 160)
         delay.currentIndexChanged.connect(lambda _: self.cfg.set("cam_delay", delay.currentData()))
-        c_cam.add_row(Row("Décalage caméra", "Si les lèvres bougent avant la voix : plus. Après la voix : moins", delay))
-        self.lay.addWidget(c_cam)
+        adv.add_row(Row("Décalage caméra", "Si les lèvres bougent avant la voix : plus. Après la voix : moins", delay))
+        cursor = Toggle(cfg["cursor"])
+        cursor.toggled.connect(lambda v: cfg.set("cursor", v))
+        adv.add_row(Row("Montrer le curseur", "La souris apparaît dans la vidéo", cursor))
+        preview = Toggle(cfg["rec_preview"])
+        preview.toggled.connect(lambda v: cfg.set("rec_preview", v))
+        adv.add_row(Row("Aperçu pendant l'enregistrement", "L'image, le chrono et le micro. Jamais dans la vidéo", preview))
+        montage = Toggle(cfg["rec_open_montage"])
+        montage.toggled.connect(lambda v: cfg.set("rec_open_montage", v))
+        adv.add_row(Row("Montage après l'enregistrement", "Couper, sous-titres, version TikTok", montage))
+        self.lay.addWidget(adv)
         self.lay.addStretch()
-        make_tabs(self.lay, cfg, "record", side=True)
+        make_folds(self.lay, cfg)
+        self._replay_text()
         self._sync()
 
     def set_hotkey_text(self, text):
@@ -426,9 +492,24 @@ class RecordPage(QWidget):
         self.reload_windows()
         self.reload_cameras()
         self.refresh_mics.emit()
+        self.meter.open(self.cfg["rec_mic"])
+
+    def hideEvent(self, e):
+        self.meter.close()
+        super().hideEvent(e)
+
+    def _mic_chosen(self, _):
+        self.cfg.set("rec_mic", self.mic_sel.currentData() or "")
+        if self.isVisible():
+            self.meter.open(self.cfg["rec_mic"])
+
+    def _replay_text(self):
+        n = self.cfg["replay_seconds"]
+        self.replay_info.setText({60: "La dernière minute", 120: "Les 2 dernières minutes"}.get(n, f"Les {n} dernières secondes"))
 
     def _replay_len(self, _):
         self.cfg.set("replay_seconds", self.replay_len.currentData())
+        self._replay_text()
         if self.cfg["replay_on"]:                      # redémarre avec la nouvelle durée
             self.replay_toggled.emit(False)
             self.replay_toggled.emit(True)
@@ -469,6 +550,8 @@ class RecordPage(QWidget):
             self.mic_sel.addItem(f"{saved} (absent)", saved)
         self.mic_sel.set_data(saved)
         self.mic_sel.blockSignals(False)
+        if self.isVisible() and saved and (self.meter.mic is None or found):
+            self.meter.open(saved)
 
     def reload_windows(self):
         from ..screens import app_windows
@@ -503,23 +586,39 @@ class RecordPage(QWidget):
             self.cfg.set("rec_window_title", data[1])
 
     def reload_screens(self):
-        """Les écrans peuvent changer (branchement) : la liste est relue à chaque affichage."""
+        """Les écrans peuvent changer (branchement) : la liste est relue à chaque affichage. Dernier choix : tous les écrans."""
         from ..screens import screen_list
         self.screen_sel.blockSignals(True)
         self.screen_sel.clear()
-        for i, (text, _, _) in enumerate(screen_list()):
+        screens = screen_list()
+        for i, (text, _, _) in enumerate(screens):
             self.screen_sel.addItem(text, i)
-        self.screen_sel.setCurrentIndex(min(self.cfg["rec_screen"], max(0, self.screen_sel.count() - 1)))
+        if len(screens) > 1:
+            self.screen_sel.addItem("Tous les écrans", "all")
+        if self.cfg["rec_target"] == "all" and len(screens) > 1:
+            self.screen_sel.setCurrentIndex(self.screen_sel.count() - 1)
+        else:
+            self.screen_sel.setCurrentIndex(min(self.cfg["rec_screen"], max(0, len(screens) - 1)))
         self.screen_sel.blockSignals(False)
 
+    def _screen_chosen(self, _):
+        data = self.screen_sel.currentData()
+        if data == "all":
+            self.cfg.set("rec_target", "all")
+        elif data is not None:
+            self.cfg.set("rec_screen", int(data))
+            if self.cfg["rec_target"] == "all":
+                self.cfg.set("rec_target", "screen")
+
     def _set_target(self, key):
+        if key == "screen" and self.screen_sel.currentData() == "all":
+            key = "all"
         self.cfg.set("rec_target", key)
         self._sync()
 
     def _sync(self):
-        self.screen_card.setVisible(self.cfg["rec_target"] == "screen")
-        self.zone_card.setVisible(self.cfg["rec_target"] == "zone")
-        self.window_card.setVisible(self.cfg["rec_target"] == "window")
+        self.screen_sel.setVisible(self.cfg["rec_target"] in ("screen", "all"))
+        self.window_sel.setVisible(self.cfg["rec_target"] == "window")
 
 
 class SettingsPage(QWidget):
@@ -575,7 +674,7 @@ class SettingsPage(QWidget):
         self.lay.addWidget(card)
         self.lay.addSpacing(8)
 
-        self.lay.addWidget(label("Enregistrement", "h2"))
+        self.lay.addWidget(label("Fichiers", "h2"))
         card2 = Card()
         btn = button("Changer…", "secondary", compact=True)
         btn.clicked.connect(self._pick)
@@ -596,62 +695,7 @@ class SettingsPage(QWidget):
         fmt.changed.connect(lambda v: cfg.set("format", v))
         card2.add_row(Row("Format des photos", "Pour les captures d'écran",
                           fmt, icon="image"))
-        vfmt = Segmented([("mp4", "MP4"), ("mkv", "MKV")], cfg["rec_container"],
-                         {"mp4": "Se lit partout", "mkv": "Comme OBS : rien n'est perdu si le PC plante"})
-        vfmt.changed.connect(lambda v: cfg.set("rec_container", v))
-        card2.add_row(Row("Format des vidéos", "Pour les enregistrements",
-                          vfmt, icon="video"))
         self.lay.addWidget(card2)
-        self.lay.addSpacing(8)
-
-        self.lay.addWidget(label("Vidéo", "h2"))
-        card4 = Card()
-        fps = Segmented([("30", "30"), ("60", "60"), ("120", "120")], str(cfg["fps"]),
-                        {"30": "Pour un écran qui bouge peu", "60": "Fluide, bien pour les jeux", "120": "Très fluide, plus lourd"})
-        fps.changed.connect(lambda v: cfg.set("fps", int(v)))
-        card4.add_row(Row("Images par seconde", "Plus il y en a, plus c'est fluide", fps,
-                          icon="record"))
-        size = Segmented([("0", "Écran"), ("1080", "1080p"), ("720", "720p")], str(cfg["rec_height"]),
-                         {"0": "La taille de ton écran", "1080": "Plus léger à partager", "720": "Encore plus léger"})
-        size.changed.connect(lambda v: cfg.set("rec_height", int(v)))
-        card4.add_row(Row("Définition", "La taille de la vidéo", size))
-        quality = Segmented([("light", "Légère"), ("normal", "Normale"), ("high", "Haute"), ("max", "Max")], cfg["rec_quality"],
-                            {"light": "Petit fichier, un peu moins net", "normal": "Le bon équilibre",
-                             "high": "Plus net, fichier plus gros", "max": "Le plus net, très gros fichier"})
-        quality.changed.connect(lambda v: cfg.set("rec_quality", v))
-        card4.add_row(Row("Qualité de l'image", "Plus haute : plus net, fichier plus gros", quality))
-        codec = Segmented([("h264", "H.264"), ("hevc", "H.265")], cfg["rec_codec"],
-                          {"h264": "Se lit partout", "hevc": "Même qualité, fichiers deux fois plus légers"})
-        codec.changed.connect(lambda v: cfg.set("rec_codec", v))
-        card4.add_row(Row("Format vidéo", "La façon dont l'image est compressée", codec))
-        audio_q = Segmented([("128", "128k"), ("160", "160k"), ("320", "320k")], str(cfg["rec_audio_kbps"]),
-                            {"128": "Léger, suffit pour la voix", "160": "Bien pour la voix et le son de l'ordinateur",
-                             "320": "Pour de la musique"})
-        audio_q.changed.connect(lambda v: cfg.set("rec_audio_kbps", int(v)))
-        card4.add_row(Row("Qualité du son", "Plus haut : son plus fidèle", audio_q))
-        cursor = Toggle(cfg["cursor"])
-        cursor.toggled.connect(lambda v: cfg.set("cursor", v))
-        card4.add_row(Row("Montrer le curseur", "Dans les enregistrements d'écran", cursor))
-        hint = Segmented([("dot", "Point rouge"), ("line", "Liseré"), ("off", "Barre fixe")], cfg["rec_hint"],
-                         {"dot": "Barre cachée, un petit point rouge en haut. Souris tout en haut pour la voir",
-                          "line": "Barre cachée, un fin trait rouge en haut. Souris tout en haut pour la voir",
-                          "off": "Barre toujours visible"})
-        hint.changed.connect(lambda v: cfg.set("rec_hint", v))
-        hint_row = Row("Barre pendant l'enregistrement", "Ce qui reste à l'écran pendant l'enregistrement", hint)
-        card4.add_row(hint_row)
-        sounds = Toggle(cfg["rec_sounds"])
-        sounds.toggled.connect(lambda v: cfg.set("rec_sounds", v))
-        preview = Toggle(cfg["rec_preview"])
-        preview.toggled.connect(lambda v: cfg.set("rec_preview", v))
-        card4.add_row(Row("Aperçu de l'enregistrement", "Pendant l'enregistrement : l'image, le chrono et le micro. Jamais dans la vidéo",
-                          preview))
-        montage = Toggle(cfg["rec_open_montage"])
-        montage.toggled.connect(lambda v: cfg.set("rec_open_montage", v))
-        card4.add_row(Row("Montage après l'enregistrement", "Ouvre la mini timeline : couper, ajouter des sous-titres, version TikTok", montage))
-        card4.add_row(Row("Petits sons de début et de fin", "Un « ding » doux avant le démarrage et après l'arrêt, jamais dans la vidéo", sounds))
-        self.enc_row = Row("Encodage", "Vérification en cours…")
-        card4.add_row(self.enc_row)
-        self.lay.addWidget(card4)
         self.lay.addSpacing(8)
 
         self.lay.addWidget(label("Windows", "h2"))
@@ -668,10 +712,8 @@ class SettingsPage(QWidget):
         make_tabs(self.lay, cfg, "settings", side=True)
 
     def set_encoder(self, name):
-        texts = {"h264_nvenc": "Carte graphique NVIDIA : encodage rapide, sans charge sur le processeur",
-                 "libx264": "Processeur (x264) : fonctionne partout",
-                 None: "ffmpeg est introuvable : l'enregistrement vidéo est indisponible"}
-        self.enc_row.desc.setText(texts.get(name, name))
+        """L'encodeur détecté (carte NVIDIA ou processeur) n'est plus affiché : gardé pour le journal et les tests."""
+        self.encoder = name
 
     def rec_hotkey_result(self, ok, text, why=""):
         if ok:
