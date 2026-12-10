@@ -412,11 +412,15 @@ class RecordPage(QWidget):
         self.cam_sel.currentIndexChanged.connect(lambda _: self.cfg.set("cam_device", self.cam_sel.currentData() or ""))
         self.cam_toggle = Toggle(False)
         self.cam_toggle.toggled.connect(self.camera_toggled.emit)
-        place = button("Placer", "secondary", compact=True)
-        place.setToolTip("Ouvre l'aperçu : glisse la caméra où tu la veux dans la vidéo")
+        # Le choix de la webcam se fait dans l'aperçu (bouton Sources) : la liste reste en
+        # mémoire ici pour garder le réglage à jour, mais n'est plus affichée.
+        self.cam_sel.setParent(self)
+        self.cam_sel.hide()
+        place = button("Ouvrir l'aperçu", "secondary", compact=True)
+        place.setToolTip("Choisis ta webcam et glisse-la où tu veux dans la vidéo")
         place.clicked.connect(self.studio_requested.emit)
-        main.add_row(Row("Caméra", "Dans la vidéo, pas sur ton écran. Place-la dans l'aperçu",
-                         _pair(self.cam_sel, self.cam_toggle, place), icon="video"))
+        main.add_row(Row("Caméra", "Dans la vidéo, pas sur ton écran",
+                         _pair(place, self.cam_toggle), icon="video"))
 
         self.replay_info = QLabel()
         self.replay_info.setObjectName("faint")
