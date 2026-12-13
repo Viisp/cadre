@@ -722,6 +722,9 @@ class SettingsPage(QWidget):
         fmt.changed.connect(lambda v: cfg.set("format", v))
         card2.add_row(Row("Format des photos", "Pour les captures d'écran",
                           fmt, icon="image"))
+        ask = Toggle(cfg["ask_where"])
+        ask.toggled.connect(lambda v: cfg.set("ask_where", v))
+        card2.add_row(Row("Demander où enregistrer", "Choisir le dossier et le nom à chaque photo", ask, icon="folder"))
         self.lay.addWidget(card2)
         self.lay.addSpacing(8)
 

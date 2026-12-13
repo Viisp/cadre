@@ -19,6 +19,8 @@ DEFAULTS = {
     "hotkey_label": "Insert",
     "folder": FOLDER,
     "format": "png",            # png | jpg (captures)
+    "ask_where": True,          # chaque photo : fenêtre « Enregistrer sous » (dossier + nom) ; False = rangée seule dans le dossier
+    "last_save_dir": "",        # dernier dossier choisi dans cette fenêtre
     "rec_container": "mp4",     # mp4 | mkv (vidéos)
     "autosave": False,          # Ctrl+C copie seulement ; mettre True pour ranger aussi chaque copie dans l'historique
     "config_version": 3,

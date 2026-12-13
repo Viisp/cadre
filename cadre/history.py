@@ -90,10 +90,13 @@ def video_badge(img, seconds):
     return img
 
 
-def save_capture(image, folder, fmt="png"):
-    """Enregistre la capture et sa miniature. Renvoie le chemin du fichier."""
-    ext = ".jpg" if fmt == "jpg" else ".png"
-    path = new_path(folder, ext)
+def save_capture(image, folder, fmt="png", path=None):
+    """Enregistre la capture et sa miniature (au chemin donné, sinon un nom libre du dossier). Renvoie le chemin du fichier."""
+    if path:
+        path = Path(path)
+        fmt = "jpg" if path.suffix.lower() in (".jpg", ".jpeg") else "png"
+    else:
+        path = new_path(folder, ".jpg" if fmt == "jpg" else ".png")
     if not image.save(str(path), "JPG" if fmt == "jpg" else "PNG", 92 if fmt == "jpg" else -1):
         raise OSError(f"Impossible d'écrire {path}")
     st = path.stat()
