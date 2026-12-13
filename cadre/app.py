@@ -118,6 +118,18 @@ def run():
         focus = ov.present()
         log(f"écran de capture affiché {virt.x()},{virt.y()} {virt.width()}x{virt.height()} — focus clavier : {'oui' if focus else 'NON'}")
 
+    def ask_save_path():
+        """Fenêtre « Enregistrer sous » : dernier dossier choisi, nom pré-rempli et modifiable. Renvoie "" si Annuler."""
+        folder = cfg["last_save_dir"] if cfg["last_save_dir"] and Path(cfg["last_save_dir"]).is_dir() else cfg["folder"]
+        Path(folder).mkdir(parents=True, exist_ok=True)
+        ext = ".jpg" if cfg["format"] == "jpg" else ".png"
+        start = str(Path(folder) / (time.strftime("Capture %Y-%m-%d %H-%M-%S") + ext))
+        filters = "PNG (*.png);;JPEG (*.jpg)" if ext == ".png" else "JPEG (*.jpg);;PNG (*.png)"
+        path, chosen = QFileDialog.getSaveFileName(None, "Enregistrer la capture", start, filters)
+        if path and not Path(path).suffix:
+            path += ".jpg" if chosen.startswith("JPEG") else ".png"
+        return path
+
     def on_finished(action, image):
         detail = f" {image.width()}x{image.height()}" if isinstance(image, QImage) else ""
         log(f"capture terminée : {action}{detail}")
@@ -137,16 +149,20 @@ def run():
                     if cfg["autosave"]:
                         save_capture(image, cfg["folder"], cfg["format"])
                     notify("Copié", "L'image est dans le presse-papiers", 1800)
-                elif action == "save":
+                elif action == "save" and not cfg["ask_where"]:
                     path = save_capture(image, cfg["folder"], cfg["format"])
                     notify("Enregistré", Path(path).name, 2200)
-                elif action == "saveas":
-                    start = str(Path(cfg["folder"]) / "Capture.png")
-                    path, _ = QFileDialog.getSaveFileName(None, "Enregistrer la capture", start, "PNG (*.png);;JPEG (*.jpg)")
-                    if path:
-                        image.save(path)
-                        if cfg["autosave"]:
-                            save_capture(image, cfg["folder"], cfg["format"])
+                elif action in ("save", "saveas"):
+                    path = ask_save_path()
+                    if path:                             # Annuler = rien n'est enregistré
+                        if Path(path).parent.resolve() == Path(cfg["folder"]).resolve():
+                            save_capture(image, cfg["folder"], cfg["format"], path)
+                        else:
+                            jpg = Path(path).suffix.lower() in (".jpg", ".jpeg")
+                            if not image.save(path, "JPG" if jpg else "PNG", 92 if jpg else -1):
+                                raise OSError(f"Impossible d'écrire {path}")
+                        cfg.set("last_save_dir", str(Path(path).parent))
+                        notify("Enregistré", Path(path).name, 2200)
             except OSError as e:
                 tray.showMessage("Échec de l'enregistrement", str(e), QSystemTrayIcon.Warning, 4000)
         if state["restore"]:
