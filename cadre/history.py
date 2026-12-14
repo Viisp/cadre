@@ -5,13 +5,12 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QPointF, QRunnable, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QImage, QImageReader, QPainter, QPolygonF
+from PySide6.QtCore import QObject, QRunnable, QSize, Qt, Signal
+from PySide6.QtGui import QImage, QImageReader
 
 from .config import THUMBS
-from .recorder import media_duration, video_frame
 
-EXTS = {".png", ".jpg", ".jpeg", ".mp4", ".mkv"}
+EXTS = {".png", ".jpg", ".jpeg"}
 VIDEO_EXTS = {".mp4", ".mkv"}
 THUMB_W, THUMB_H = 440, 270       # 2x la taille affichée, pour rester net sur écran dense
 
@@ -63,33 +62,6 @@ def new_path(folder, ext):
     return path
 
 
-def video_badge(img, seconds):
-    """Miniature de vidéo : bouton lecture au centre et durée en bas à droite."""
-    img = img.convertToFormat(QImage.Format_RGB32)
-    p = QPainter(img)
-    p.setRenderHint(QPainter.Antialiasing)
-    cx, cy = img.width() / 2, img.height() / 2
-    p.setPen(Qt.NoPen)
-    p.setBrush(QColor(0, 0, 0, 150))
-    p.drawEllipse(QPointF(cx, cy), 30, 30)
-    p.setBrush(QColor("#ffffff"))
-    p.drawPolygon(QPolygonF([QPointF(cx - 8, cy - 13), QPointF(cx - 8, cy + 13), QPointF(cx + 15, cy)]))
-    if seconds:
-        s = int(round(seconds))
-        text = f"{s // 3600}:{s % 3600 // 60:02d}:{s % 60:02d}" if s >= 3600 else f"{s // 60}:{s % 60:02d}"
-        f = QFont("Segoe UI", 1)
-        f.setPixelSize(20)
-        f.setWeight(QFont.DemiBold)
-        p.setFont(f)
-        w = p.fontMetrics().horizontalAdvance(text) + 16
-        p.setBrush(QColor(0, 0, 0, 165))
-        p.drawRoundedRect(img.width() - w - 10, img.height() - 36, w, 26, 6, 6)
-        p.setPen(QColor("#ffffff"))
-        p.drawText(img.width() - w - 10, img.height() - 36, w, 26, Qt.AlignCenter, text)
-    p.end()
-    return img
-
-
 def save_capture(image, folder, fmt="png", path=None):
     """Enregistre la capture et sa miniature (au chemin donné, sinon un nom libre du dossier). Renvoie le chemin du fichier."""
     if path:
@@ -119,14 +91,7 @@ class ThumbJob(QRunnable):
     def run(self):
         tp = thumb_path(self.entry)
         img = QImage(str(tp)) if tp.exists() else QImage()
-        if img.isNull() and is_video(self.entry.path):
-            frame = video_frame(self.entry.path, 0.3)
-            base = QImage.fromData(frame) if frame else QImage()
-            if not base.isNull():
-                img = video_badge(make_thumb(base), media_duration(self.entry.path))
-                THUMBS.mkdir(parents=True, exist_ok=True)
-                img.save(str(tp), "JPG", 85)
-        elif img.isNull():
+        if img.isNull():
             reader = QImageReader(self.entry.path)
             size = reader.size()
             if size.isValid():

@@ -58,19 +58,10 @@ jobs:
         run: |
           python -m venv .venv
           .venv\Scripts\python -m pip install -q --upgrade pip
-          .venv\Scripts\python -m pip install -q PySide6-Essentials PySide6-Addons pyaudiowpatch numpy pillow pyinstaller faster-whisper
-      - name: ffmpeg
-        shell: pwsh
-        run: |
-          $ProgressPreference = "SilentlyContinue"
-          Invoke-WebRequest "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.1-latest-win64-gpl-9.1.zip" -OutFile ffmpeg.zip
-          Expand-Archive ffmpeg.zip -DestinationPath tools-ffmpeg
-          $f = (Get-ChildItem tools-ffmpeg -Recurse -Filter ffmpeg.exe | Select-Object -First 1).FullName
-          "FFMPEG=$f" >> $env:GITHUB_ENV
-
+          .venv\Scripts\python -m pip install -q PySide6-Essentials numpy pillow scipy pyinstaller
       - name: Fabrication
         shell: pwsh
-        run: .\build.ps1 -Ffmpeg $env:FFMPEG
+        run: .\build.ps1
 
       - name: Publication
         shell: pwsh
