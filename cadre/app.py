@@ -62,7 +62,7 @@ def run():
     win = MainWindow(cfg)
     tray = QSystemTrayIcon(QIcon(str(ASSETS / "app.ico")), app)
     tray.setToolTip("Cadre")
-    state = {"overlay": None, "restore": False}
+    state = {"overlay": None, "restore": False, "asked": False, "saving": False}
 
     def hotkey_text():
         return label_for(cfg["hotkey_vk"], cfg["hotkey_mods"], cfg["hotkey_label"])
@@ -78,16 +78,23 @@ def run():
     # ---------- capture d'image ----------
     def start_capture():
         log("capture demandée")
-        if state["overlay"] is not None:
+        if state["overlay"] is not None or state["asked"]:   # double appui : une seule capture
             return
+        state["asked"] = True
         state["restore"] = win.isVisible()
         if state["restore"]:
             win.hide()                                   # la fenêtre de Cadre ne doit pas apparaître dans la capture
         QTimer.singleShot(120, grab_and_show)
 
     def grab_and_show():
-        bg, virt, scale = grab_desktop()
-        ov = Overlay(bg, virt, scale, window_rects(scale), cfg)
+        state["asked"] = False
+        try:
+            bg, virt, scale = grab_desktop()
+            ov = Overlay(bg, virt, scale, window_rects(scale), cfg)
+        except Exception:                                # la fenêtre cachée pour la capture ne doit pas rester cachée
+            if state["restore"]:
+                show_window()
+            raise
         state["overlay"] = ov
         ov.finished.connect(on_finished)
         focus = ov.present()
@@ -100,8 +107,12 @@ def run():
         ext = ".jpg" if cfg["format"] == "jpg" else ".png"
         start = str(Path(folder) / (time.strftime("Capture %Y-%m-%d %H-%M-%S") + ext))
         filters = "PNG (*.png);;JPEG (*.jpg)" if ext == ".png" else "JPEG (*.jpg);;PNG (*.png)"
-        path, chosen = QFileDialog.getSaveFileName(None, "Enregistrer la capture", start, filters)
-        if path and not Path(path).suffix:
+        state["saving"] = True                           # pas de mise à jour pendant ce choix : la capture serait perdue
+        try:
+            path, chosen = QFileDialog.getSaveFileName(None, "Enregistrer la capture", start, filters)
+        finally:
+            state["saving"] = False
+        if path and Path(path).suffix.lower() not in (".png", ".jpg", ".jpeg"):   # « capture v1.2 » n'a pas d'extension
             path += ".jpg" if chosen.startswith("JPEG") else ".png"
         return path
 
@@ -233,7 +244,7 @@ def run():
 
     # mise à jour de Cadre : jamais pendant une capture ou une annotation (autre fenêtre ouverte)
     def busy():
-        return state["overlay"] is not None or any(
+        return state["overlay"] is not None or state["asked"] or state["saving"] or any(
             w.isVisible() and w is not win for w in QApplication.topLevelWidgets() if w.isWindow() and not isinstance(w, QMenu))
 
     upd = autoupdate.Updater(
