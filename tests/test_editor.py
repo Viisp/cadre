@@ -145,6 +145,16 @@ o.finished.connect(lambda a, i: got.append((a, i)))
 QTest.keyClick(o, Qt.Key_C, Qt.ControlModifier)
 check("Ctrl+C : action 'copy' avec image", got and got[0][0] == "copy" and got[0][1].width() == o.sel.width(), got[0][0] if got else None)
 
+# 7 bis) copier le texte : l'image part sans les annotations
+o = make()
+drag(o, (280, 180), (520, 380))
+o.set_tool("rect")
+drag(o, (300, 240), (400, 300))
+got = []
+o.finished.connect(lambda a, i: got.append((a, i)))
+QTest.keyClick(o, Qt.Key_T, Qt.ControlModifier)
+check("Ctrl+T : action 'read', sans annotations", got and got[0][0] == "read" and px(got[0][1], 70, 60) != red, got[0][0] if got else None)
+
 # 8) échap et clic droit
 o = make()
 got = []

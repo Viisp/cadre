@@ -112,7 +112,7 @@ class ActionBar(QFrame):
     width_changed = Signal(int)
     undo = Signal()
     redo = Signal()
-    action = Signal(str)        # copy | save | cancel
+    action = Signal(str)        # copy | read | save | cancel
 
     def __init__(self, parent, color, width):
         super().__init__(parent)
@@ -154,6 +154,7 @@ class ActionBar(QFrame):
         lay.addWidget(sep(True))
         lay.addSpacing(6)
         for text, kind, icon, act, tip in (("Copier", "primary", "copy", "copy", "Copier l'image dans le presse-papiers, sans l'enregistrer (Ctrl+C)"),
+                                           ("Copier le texte", "secondary", "scan", "read", "Lire le texte de la zone et le copier (Ctrl+T)"),
                                            ("Enregistrer", "secondary", "save", "save", "Enregistrer (Ctrl+S), Ctrl+Maj+S : choisir l'emplacement")):
             b = button(text, kind, compact=True, icon=icon)
             b.setToolTip(tip)

@@ -27,7 +27,7 @@ class TextEdit(QLineEdit):
 
 
 class Overlay(QWidget):
-    finished = Signal(str, object)     # action (copy | save | saveas | cancel), QImage ou None
+    finished = Signal(str, object)     # action (copy | read | save | saveas | cancel), QImage ou None
 
     def __init__(self, bg, virt, scale, windows, cfg, mode="capture", ratio=None):
         super().__init__(None, Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
@@ -569,6 +569,8 @@ class Overlay(QWidget):
             self.finish("copy")
         elif ctrl and key == Qt.Key_C:
             self.finish("copy")
+        elif ctrl and key == Qt.Key_T:
+            self.finish("read")
         elif ctrl and key == Qt.Key_S:
             self.finish("saveas" if shift else "save")
         elif ctrl and key == Qt.Key_Z and not shift:
@@ -579,8 +581,8 @@ class Overlay(QWidget):
             super().keyPressEvent(e)
 
     # ---------- résultat ----------
-    def result_image(self):
-        """La zone choisie avec ses annotations, à la résolution réelle de l'écran."""
+    def result_image(self, annotated=True):
+        """La zone choisie avec ses annotations (ou sans), à la résolution réelle de l'écran."""
         if not self.sel:
             return None
         r, s = self.sel, self.scale
@@ -589,7 +591,7 @@ class Overlay(QWidget):
         p.scale(s, s)
         p.translate(-r.x(), -r.y())
         p.drawPixmap(QRectF(r), self.bg, QRectF(r.x() * s, r.y() * s, r.width() * s, r.height() * s))
-        for it in self.items:
+        for it in self.items if annotated else []:
             paint_item(p, it, self.bg)
         p.end()
         return img
@@ -605,7 +607,7 @@ class Overlay(QWidget):
             # la vidéo ne contient pas les annotations : on renvoie la zone (coordonnées du bureau) et l'échelle
             img = (self.sel.translated(self.virt.topLeft()), self.scale)
         elif action != "cancel":
-            img = self.result_image()
+            img = self.result_image(annotated=action != "read")      # une flèche posée sur un mot gênerait sa lecture
             if img is None:
                 return
         self.closed = True

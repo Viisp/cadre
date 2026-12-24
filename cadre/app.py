@@ -6,7 +6,7 @@ import time
 import traceback
 from pathlib import Path
 
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import Qt, QThreadPool, QTimer
 from PySide6.QtGui import QAction, QFont, QGuiApplication, QIcon, QImage
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QSystemTrayIcon
@@ -15,6 +15,7 @@ from . import autoupdate, system
 from .config import ASSETS, DATA, ROOT, Config, log
 from .history import save_capture
 from .hotkey import Hotkey, label_for, refusal_reason
+from .ocr import ReadJob, self_test
 from .screens import grab_desktop, window_rects
 from .ui.overlay import Overlay
 from .ui.theme import QSS
@@ -46,6 +47,8 @@ def run():
     font.setPixelSize(13)
     app.setFont(font)
     app.setStyleSheet(QSS)
+    if "--test-lecture" in sys.argv:
+        sys.exit(self_test(sys.argv[sys.argv.index("--test-lecture") + 1]))
 
     # une seule instance : un second lancement rouvre la fenêtre de la première
     probe = QLocalSocket()
@@ -62,7 +65,7 @@ def run():
     win = MainWindow(cfg)
     tray = QSystemTrayIcon(QIcon(str(ASSETS / "app.ico")), app)
     tray.setToolTip("Cadre")
-    state = {"overlay": None, "restore": False, "asked": False, "saving": False}
+    state = {"overlay": None, "restore": False, "asked": False, "saving": False, "reading": None}
 
     def hotkey_text():
         return label_for(cfg["hotkey_vk"], cfg["hotkey_mods"], cfg["hotkey_label"])
@@ -116,6 +119,28 @@ def run():
             path += ".jpg" if chosen.startswith("JPEG") else ".png"
         return path
 
+    def read_text(image):
+        """Texte de la zone choisie, lu en arrière-plan puis mis dans le presse-papiers."""
+        notify("Lecture du texte…", "", 60000)
+        job = ReadJob(image)
+        job.setAutoDelete(False)                         # gardé par state jusqu'au résultat
+        state["reading"] = job
+
+        def done(text, error):
+            if state["reading"] is job:
+                state["reading"] = None
+            if error:
+                log(f"lecture du texte : ERREUR {error}")
+                notify("Lecture impossible", "Le détail est dans le journal", 4000, warn=True)
+            elif not text:
+                notify("Aucun texte trouvé", "", 2600, warn=True)
+            else:
+                QGuiApplication.clipboard().setText(text)
+                notify("Texte copié", " ".join(text.split()), 2600)
+
+        job.signals.done.connect(done, Qt.QueuedConnection)
+        QThreadPool.globalInstance().start(job)
+
     def on_finished(action, image):
         detail = f" {image.width()}x{image.height()}" if isinstance(image, QImage) else ""
         log(f"capture terminée : {action}{detail}")
@@ -127,6 +152,8 @@ def run():
                     if cfg["autosave"]:
                         save_capture(image, cfg["folder"], cfg["format"])
                     notify("Copié", "L'image est dans le presse-papiers", 1800)
+                elif action == "read":
+                    read_text(image)
                 elif action == "save" and not cfg["ask_where"]:
                     path = save_capture(image, cfg["folder"], cfg["format"])
                     notify("Enregistré", Path(path).name, 2200)
@@ -244,7 +271,7 @@ def run():
 
     # mise à jour de Cadre : jamais pendant une capture ou une annotation (autre fenêtre ouverte)
     def busy():
-        return state["overlay"] is not None or state["asked"] or state["saving"] or any(
+        return state["overlay"] is not None or state["asked"] or state["saving"] or state["reading"] or any(
             w.isVisible() and w is not win for w in QApplication.topLevelWidgets() if w.isWindow() and not isinstance(w, QMenu))
 
     upd = autoupdate.Updater(

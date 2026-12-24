@@ -11,6 +11,7 @@ La vidéo (enregistrement d'écran, montage, sous-titres) est dans l'app à part
 - **Loupe de précision** pendant le choix : pixels agrandis, coordonnées et couleur sous le curseur.
 - **Annotations en place** : crayon, surligneur, flèche, rectangle, cercle, texte, numéros, flou, et une loupe neutre que tu déplaces, redimensionnes en tirant son bord, et dont tu règles le zoom à la molette. Annuler / rétablir, couleurs, trois épaisseurs.
 - **Ctrl+C** copie l'image **sans l'enregistrer**, **Ctrl+S** l'enregistre, **Ctrl+Shift+S** choisit l'emplacement, **Échap** ferme, double-clic ou **Entrée** copie.
+- **Copier le texte** (Ctrl+T) : lit le texte de la zone (français, accents compris) et le met dans le presse-papiers, sans internet ([RapidOCR](https://github.com/RapidAI/RapidOCR), Apache 2.0).
 - **Historique** : galerie de toutes tes captures, par jour, avec copie, ouverture dans le dossier et corbeille.
 - Icône près de l'horloge, instance unique, lancement avec Windows.
 
@@ -20,7 +21,7 @@ Python 3.11 ou plus récent, Windows 10/11.
 
 ```powershell
 python -m venv .venv
-.\.venv\Scripts\python -m pip install PySide6-Essentials pillow
+.\.venv\Scripts\python -m pip install PySide6-Essentials pillow rapidocr onnxruntime
 .\.venv\Scripts\pythonw main.py
 ```
 
